@@ -1,0 +1,68 @@
+version: "3.9"
+
+# ┌─────────────────────────────────────────────────────────────────────────┐
+# │  S.E.R.A — Docker Compose                                               │
+# │  Spins up: Ollama (LLM), SearXNG (search), Redis (task queue)           │
+# │  Usage: docker compose up -d                                             │
+# └─────────────────────────────────────────────────────────────────────────┘
+
+services:
+
+  # ── Local LLM server (OpenAI-compatible REST API) ─────────────────────────
+  ollama:
+    image: ollama/ollama:latest
+    container_name: sera-ollama
+    volumes:
+      - ollama_data:/root/.ollama
+    ports:
+      - "11434:11434"
+    environment:
+      - OLLAMA_KEEP_ALIVE=24h
+    # Uncomment for GPU (requires nvidia-container-toolkit):
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:11434/api/version"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # ── Privacy-first web search (aggregates 200+ engines, no tracking) ───────
+  searxng:
+    image: searxng/searxng:latest
+    container_name: sera-searxng
+    environment:
+      - SEARXNG_BASE_URL=http://localhost:8080
+      - SEARXNG_SECRET_KEY=sera_searxng_secret_change_me
+    ports:
+      - "8080:8080"
+    volumes:
+      - searxng_data:/etc/searxng
+    restart: unless-stopped
+
+  # ── In-memory cache and async task queue ──────────────────────────────────
+  redis:
+    image: redis:7.4-alpine
+    container_name: sera-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+volumes:
+  ollama_data:
+  searxng_data:
+  redis_data:

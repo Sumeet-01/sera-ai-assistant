@@ -1,0 +1,66 @@
+# ======================================================================
+# S.E.R.A — Python backend dependencies
+# Install: pip install -r requirements.txt
+# Requires Python 3.11+   |   CUDA 12+ recommended for GPU acceleration
+# ======================================================================
+
+# ── Core API framework ────────────────────────────────────────────────
+fastapi==0.115.6
+uvicorn[standard]==0.32.1
+python-multipart==0.0.12
+websockets==14.1
+aiofiles==24.1.0
+httpx==0.27.2  # pinned: ollama==0.4.5 requires httpx<0.28
+python-dotenv==1.0.1
+pydantic==2.10.4
+pydantic-settings==2.7.0
+
+# ── LLM & Agentic layer ───────────────────────────────────────────────
+ollama==0.4.5
+langchain==0.3.13
+langchain-ollama==0.2.2
+langchain-community==0.3.13
+
+# ── Speech-to-Text (Whisper) ──────────────────────────────────────────
+faster-whisper==1.1.0
+sounddevice==0.5.1
+numpy==2.2.0
+scipy==1.14.1
+
+# ── Text-to-Speech (Kokoro 82M) ───────────────────────────────────────
+kokoro==0.9.4
+soundfile==0.12.1
+
+# ── Health & Emotion monitoring ───────────────────────────────────────
+opencv-python>=4.10.0  # mediapipe may install opencv-contrib-python instead
+mediapipe==0.10.18
+deepface==0.0.93
+fer==22.5.1
+librosa==0.10.2.post1
+Pillow==11.1.0
+
+# ── Web automation (ride booking etc.) ───────────────────────────────
+browser-use==0.1.40
+playwright==1.49.0
+
+# ── Device & system access ────────────────────────────────────────────
+psutil==6.1.1
+pyautogui==0.9.54
+pynput==1.7.7
+pywin32==308; sys_platform == "win32"
+pure-python-adb==0.3.0.dev0
+
+# ── Persistent memory & storage ───────────────────────────────────────
+aiosqlite==0.20.0
+
+# ── Search (SearXNG client) ───────────────────────────────────────────
+requests==2.32.3
+beautifulsoup4==4.12.3
+
+# ── Utilities ─────────────────────────────────────────────────────────
+loguru==0.7.3
+pyperclip==1.9.0
+langdetect==1.0.9
+phonenumbers==8.13.52
+schedule==1.2.2
+redis==5.2.1
