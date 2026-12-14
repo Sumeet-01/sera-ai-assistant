@@ -242,7 +242,7 @@ async def websocket_endpoint(ws: WebSocket, user_id: str,
 
                         _resp_metadata = {
                             "intent": state.intent,
-                            "provider": "ollama",
+                            "provider": "gemini" if settings.gemini_api_key else "ollama",
                             "model": state.metadata.get("model", settings.model_reasoning),
                             "tools_used": [t.get("tool", "") for t in state.tool_results],
                             "persona": state.persona,
@@ -395,7 +395,7 @@ async def websocket_endpoint(ws: WebSocket, user_id: str,
                     "data": summary,
                     "metadata": {
                         "intent": resume_state.intent,
-                        "provider": "ollama",
+                        "provider": "gemini" if settings.gemini_api_key else "ollama",
                         "model": resume_state.metadata.get("model", settings.model_reasoning),
                         "tools_used": [tool_name],
                         "persona": resume_state.persona,

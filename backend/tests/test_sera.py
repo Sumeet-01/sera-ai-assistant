@@ -581,6 +581,63 @@ def test_explicit_search_detection():
     assert _explicit_search_query("mera naam kya hai") is None
 
 
+# ── Gemini brain (primary LLM when GEMINI_API_KEY set) ──────────────────────
+
+def test_gemini_conversions_and_chat():
+    import asyncio
+    import json as _json
+
+    import httpx
+
+    from backend.core.gemini_client import (
+        GeminiClient, parse_gemini_response, to_gemini_contents, tools_to_gemini,
+    )
+
+    contents = to_gemini_contents([
+        {"role": "system", "content": "sys"},
+        {"role": "user", "content": "hi"},
+        {"role": "assistant", "content": "yo"},
+    ])
+    assert contents == [
+        {"role": "user", "parts": [{"text": "hi"}]},
+        {"role": "model", "parts": [{"text": "yo"}]},
+    ]
+
+    decl = tools_to_gemini([{"type": "function", "function": {
+        "name": "web_search", "description": "d",
+        "parameters": {"type": "object", "properties": {"query": {"type": "string"}}},
+    }}])
+    assert decl[0]["functionDeclarations"][0]["parameters"]["type"] == "OBJECT"
+
+    parsed = parse_gemini_response({"candidates": [{"content": {"parts": [
+        {"functionCall": {"name": "web_search", "args": {"query": "mausam"}}},
+    ]}}]})
+    tc = parsed["message"]["tool_calls"][0]["function"]
+    assert tc["name"] == "web_search" and tc["arguments"] == {"query": "mausam"}
+
+    def handler(request):
+        body = _json.loads(request.content)
+        assert body["contents"][0]["parts"][0]["text"] == "hi"
+        assert request.headers.get("x-goog-api-key") == "test-key"
+        return httpx.Response(200, json={"candidates": [
+            {"content": {"parts": [{"text": "Namaste Sumeet"}]}}
+        ]})
+
+    client = GeminiClient(api_key="test-key", transport=httpx.MockTransport(handler))
+    out = asyncio.run(client.chat(model="qwen2.5:7b", messages=[{"role": "user", "content": "hi"}]))
+    assert out["message"]["content"] == "Namaste Sumeet"
+    asyncio.run(client.close())
+
+
+def test_factory_selects_gemini_when_key_set(monkeypatch):
+    import backend.core.ollama_client as oc
+
+    monkeypatch.setattr(oc, "_ollama_client", None)
+    monkeypatch.setattr(oc.settings, "gemini_api_key", "test-key", raising=False)
+    client = oc.get_ollama()
+    assert type(client).__name__ == "GeminiClient"
+
+
 def test_memory_facts_routes_respond():
     """REST memory routes are served by the unified Postgres layer
     (empty-but-well-formed when Postgres is unavailable)."""

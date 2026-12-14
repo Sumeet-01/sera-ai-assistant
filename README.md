@@ -16,7 +16,7 @@ S.E.R.A. (Synthetic Executive & Responsive Assistant) is a sovereign, local-firs
 - **Backend**: FastAPI (Python 3.12)
 - **Frontend**: Next.js 14 (App Router) with Three.js (React Three Fiber)
 - **Mobile**: Expo React Native (NativeWind)
-- **Primary AI**: Ollama (Local LLM), Faster-Whisper (Local STT), Kokoro-ONNX (Local TTS)
+- **Primary AI**: Google Gemini (`GEMINI_API_KEY`, default `gemini-2.5-flash`) when configured — chat, intent, tool-calling, vision, skills, embeddings — with local Ollama as automatic fallback. STT: Hex local models → faster-whisper. TTS: Edge Neural (female) → macOS Lekha → Kokoro-ONNX
 - **Database**: PostgreSQL (State), Qdrant (Memory), Redis (Cache)
 
 ---

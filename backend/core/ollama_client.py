@@ -201,12 +201,20 @@ class OllamaClient:
             return []
 
 
-# Singleton
-_ollama_client: OllamaClient | None = None
+# Singleton — Gemini when GEMINI_API_KEY is set (primary brain),
+# local Ollama otherwise. Both expose the same interface, so every
+# caller (agent, intent, tools, vision, skills, embeddings) just works.
+_ollama_client: OllamaClient | object | None = None
 
 
-def get_ollama() -> OllamaClient:
+def get_ollama():
     global _ollama_client
     if _ollama_client is None:
-        _ollama_client = OllamaClient()
+        if settings.gemini_api_key:
+            from backend.core.gemini_client import GeminiClient
+            _ollama_client = GeminiClient()
+            logger.info("Primary brain: Google Gemini ({})", settings.gemini_model)
+        else:
+            _ollama_client = OllamaClient()
+            logger.info("Primary brain: local Ollama ({})", settings.ollama_base_url)
     return _ollama_client

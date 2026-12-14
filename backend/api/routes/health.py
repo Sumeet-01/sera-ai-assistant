@@ -87,6 +87,16 @@ async def health_check():
     else:
         status["services"]["anthropic"] = {"status": "not_configured", "note": "Optional — using local Ollama"}
 
+    # Primary brain: Gemini when a key is configured (Ollama then is fallback)
+    if settings.gemini_api_key:
+        status["services"]["gemini"] = {
+            "status": "configured",
+            "model": settings.gemini_model,
+            "note": "Primary brain active (chat/intent/tools/vision/embeddings)",
+        }
+    else:
+        status["services"]["gemini"] = {"status": "not_configured", "note": "Set GEMINI_API_KEY to use Gemini as the brain"}
+
     # Models config
     status["models"] = {
         "reasoning": settings.model_reasoning,

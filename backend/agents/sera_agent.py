@@ -591,7 +591,7 @@ async def _final_answer(
             )
             content = response.get("message", {}).get("content", "")
             if content:
-                state.metadata["model"] = model
+                state.metadata["model"] = settings.gemini_model if settings.gemini_api_key else model
                 state.metadata["provider"] = "ollama"
                 state.metadata["latency_ms"] = int((time.time() - start_time) * 1000)
                 state.metadata["tools_used"] = [t.get("tool", "") for t in state.tool_results]
@@ -673,7 +673,7 @@ async def execute_with_ollama(state: SeraState) -> str:
                 )
                 content = response.get("message", {}).get("content", "")
                 if content:
-                    state.metadata["model"] = model
+                    state.metadata["model"] = settings.gemini_model if settings.gemini_api_key else model
                     state.metadata["provider"] = "ollama"
                     state.metadata["latency_ms"] = int((time.time() - start_time) * 1000)
                     return clean_final_response(content)
@@ -731,6 +731,8 @@ async def stream_response(state: SeraState) -> AsyncIterator[str]:
     """Stream response tokens from Ollama."""
     ollama = get_ollama()
     model = select_model(state.intent)
+    state.metadata["model"] = settings.gemini_model if settings.gemini_api_key else model
+    state.metadata["provider"] = "gemini" if settings.gemini_api_key else "ollama"
 
     # Use unified prompt builder
     system, messages = build_prompt(state)

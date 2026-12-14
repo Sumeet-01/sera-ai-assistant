@@ -42,6 +42,11 @@ class Settings(BaseSettings):
     model_haiku: str = "claude-3-5-haiku-latest"
     model_opus: str = "claude-opus-4-20250514"
 
+    # ── Google Gemini (PRIMARY BRAIN when key set; Ollama is fallback) ──────
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-2.5-flash"
+    gemini_embedding_model: str = "gemini-embedding-001"
+
     # ── OpenAI (OPTIONAL — audio transcription fallback only) ─────────────────
     openai_api_key: str = ""
 
@@ -152,6 +157,8 @@ class Settings(BaseSettings):
             "gdrive": {"required": False, "configured": self.gdrive_sync_enabled},
             "api_token": {"required": False, "configured": bool(self.sera_api_token),
                           "note": "unset = local dev mode (no auth, loopback only)"},
+            "gemini": {"required": False, "configured": bool(self.gemini_api_key),
+                       "note": "primary brain when set; Ollama is the fallback"},
         }
 
     def print_service_status(self) -> None:
