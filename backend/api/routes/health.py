@@ -1,0 +1,108 @@
+"""
+S.E.R.A. OS — Health Check Route
+Reports status of all local services + optional cloud.
+"""
+
+from __future__ import annotations
+
+from fastapi import APIRouter
+
+from backend.core.config import settings
+
+router = APIRouter()
+
+
+@router.get("/health")
+async def health_check():
+    """Full system health check."""
+    status = {
+        "status": "ok",
+        "version": settings.app_version,
+        "mode": "local-first",
+        "execution_mode": settings.execution_mode,
+        "services": {},
+    }
+
+    # Ollama
+    try:
+        from backend.core.ollama_client import get_ollama
+        ollama = get_ollama()
+        healthy = await ollama.is_healthy()
+        if healthy:
+            models = await ollama.list_models()
+            status["services"]["ollama"] = {
+                "status": "connected",
+                "url": settings.ollama_base_url,
+                "models": models[:10],
+                "primary_model": settings.model_reasoning,
+            }
+        else:
+            status["services"]["ollama"] = {
+                "status": "disconnected",
+                "url": settings.ollama_base_url,
+                "fix": "Run: ollama serve",
+            }
+    except Exception as e:
+        status["services"]["ollama"] = {"status": "error", "error": str(e)}
+
+    # PostgreSQL
+    try:
+        from backend.core.postgres import get_db
+        db = await get_db()
+        if hasattr(db, '_pool') and db._pool:
+            count = await db.fetchval("SELECT count(*) FROM profiles")
+            status["services"]["postgres"] = {"status": "connected", "profiles": count}
+        else:
+            status["services"]["postgres"] = {"status": "fallback", "mode": "in-memory"}
+    except Exception as e:
+        status["services"]["postgres"] = {"status": "fallback", "mode": "in-memory", "note": str(e)[:100]}
+
+    # Redis
+    try:
+        from backend.core.redis_client import get_redis
+        redis = await get_redis()
+        if hasattr(redis, 'ping'):
+            await redis.ping()
+            status["services"]["redis"] = {"status": "connected"}
+        else:
+            status["services"]["redis"] = {"status": "fallback", "mode": "in-memory"}
+    except Exception:
+        status["services"]["redis"] = {"status": "fallback", "mode": "in-memory"}
+
+    # Qdrant
+    try:
+        from backend.memory.semantic import get_qdrant_client
+        client = get_qdrant_client()
+        collections = client.get_collections()
+        status["services"]["qdrant"] = {
+            "status": "connected",
+            "collections": len(collections.collections),
+        }
+    except Exception as e:
+        status["services"]["qdrant"] = {"status": "disconnected", "error": str(e)[:100]}
+
+    # Optional: Anthropic
+    if settings.has_cloud_llm:
+        status["services"]["anthropic"] = {"status": "configured", "note": "Cloud enhancement active"}
+    else:
+        status["services"]["anthropic"] = {"status": "not_configured", "note": "Optional — using local Ollama"}
+
+    # Models config
+    status["models"] = {
+        "reasoning": settings.model_reasoning,
+        "coding": settings.model_coding,
+        "fast": settings.model_fast,
+        "memory": settings.model_memory,
+        "embedding": settings.model_embedding,
+    }
+
+    # Thermal status — critical for fanless M5 MacBook Air
+    try:
+        from backend.core.thermal import get_thermal_monitor
+        thermal = get_thermal_monitor()
+        reading = await thermal.get_reading()
+        status["thermal"] = reading.as_dict()
+    except Exception as e:
+        status["thermal"] = {"state": "unknown", "error": str(e)[:100]}
+
+    return status

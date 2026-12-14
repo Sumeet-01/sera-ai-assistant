@@ -1,21 +1,46 @@
-import type { Metadata } from "next";
-import { Inter, Orbitron, JetBrains_Mono } from "next/font/google";
+import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
-const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
-const orbitron = Orbitron({ subsets: ["latin"], variable: "--font-orbitron" });
-const jetbrains = JetBrains_Mono({ subsets: ["latin"], variable: "--font-jetbrains" });
-
 export const metadata: Metadata = {
-  title: "S.E.R.A - Synthetic Executive & Responsive Assistant",
-  description: "Your sovereign, zero-cost AI confidante",
-  icons: { icon: "/favicon.ico" },
+  title: "S.E.R.A. OS — Synthetic Executive & Responsive Assistant",
+  description:
+    "A sovereign AI operating system that works across all your devices. Persistent memory, multimodal perception, and autonomous task execution.",
+  keywords: ["AI", "assistant", "SERA", "operating system", "cloud-native"],
+  authors: [{ name: "Sumeet" }],
+  openGraph: {
+    title: "S.E.R.A. OS",
+    description: "Your sovereign AI operating system",
+    type: "website",
+  },
 };
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  maximumScale: 1,
+  themeColor: "#0a0a0f",
+};
+
+export default function RootLayout({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
   return (
-    <html lang="en" className={`${inter.variable} ${orbitron.variable} ${jetbrains.variable}`}>
-      <body className="bg-black text-white overflow-hidden antialiased">
+    <html lang="en" className="dark">
+      <body className="min-h-screen bg-sera-bg text-sera-text antialiased">
+        {/* Ambient background glow */}
+        <div className="ambient-glow" style={{ top: "-200px", left: "-200px" }} />
+        <div
+          className="ambient-glow"
+          style={{
+            bottom: "-200px",
+            right: "-200px",
+            background:
+              "radial-gradient(circle, rgba(34,211,238,0.06) 0%, transparent 70%)",
+          }}
+        />
+
         {children}
       </body>
     </html>

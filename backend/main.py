@@ -1,391 +1,301 @@
 """
-S.E.R.A — Main FastAPI Application
-All routes, WebSocket hub, and lifecycle management.
-
-Endpoints:
-  POST  /api/chat              — Text chat (streaming SSE)
-  POST  /api/audio/transcribe  — Upload audio → transcribed text
-  POST  /api/audio/speak       — Text → WAV audio (streaming)
-  GET   /api/health/latest     — Latest biometric snapshot
-  GET   /api/system/metrics    — CPU / RAM / disk
-  POST  /api/voice/switch      — Switch active voice profile
-  POST  /api/language/switch   — Switch language mode
-  WS    /ws/{session_id}       — Bidirectional real-time channel
-  POST  /telecom/sms           — Android SMS webhook (see telecom_bridge.py)
-  POST  /telecom/call          — Android call webhook
+S.E.R.A. OS — FastAPI Backend (Local-First)
+Primary runtime: Ollama (local) | PostgreSQL | Qdrant | Redis
+Cloud enhancement: Anthropic (optional)
 """
 
 from __future__ import annotations
-import asyncio
-import base64
+
 import json
 import uuid
 from contextlib import asynccontextmanager
-from typing import Any
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, UploadFile, File, HTTPException
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse, JSONResponse
-from loguru import logger
-from pydantic import BaseModel
 
-from backend.config import settings
-from backend import memory_manager
-from backend.agent_core import agent
-from backend.audio_engine import transcribe_audio, synthesise_speech, stream_speech, voice_display_name
-from backend.health_monitor import health_monitor, analyse_speech_energy
-from backend.device_manager import get_system_metrics, take_screenshot
-from backend.persona_engine import persona_engine
-from backend.telecom_bridge import router as telecom_router
+from loguru import logger as _loguru_logger
+
+from backend.core.config import settings
+from backend.utils.logger import setup_logging
+
+setup_logging()
+logger = _loguru_logger
 
 
-# ── WebSocket connection manager ──────────────────────────────────────────────
-
-class ConnectionManager:
-    def __init__(self) -> None:
-        self._sockets: dict[str, WebSocket] = {}
-
-    async def connect(self, session_id: str, ws: WebSocket) -> None:
-        await ws.accept()
-        self._sockets[session_id] = ws
-        logger.info("WS connected: {}", session_id)
-
-    def disconnect(self, session_id: str) -> None:
-        self._sockets.pop(session_id, None)
-        logger.info("WS disconnected: {}", session_id)
-
-    async def send(self, session_id: str, data: dict) -> None:
-        ws = self._sockets.get(session_id)
-        if ws:
-            try:
-                await ws.send_json(data)
-            except Exception:
-                self.disconnect(session_id)
-
-    async def broadcast(self, data: dict) -> None:
-        dead: list[str] = []
-        for sid, ws in list(self._sockets.items()):
-            try:
-                await ws.send_json(data)
-            except Exception:
-                dead.append(sid)
-        for sid in dead:
-            self.disconnect(sid)
-
-
-ws_manager = ConnectionManager()
-
-
-# ── Health broadcast task ─────────────────────────────────────────────────────
-
-async def _health_broadcast_loop() -> None:
-    """Push health snapshots to all connected WebSocket clients every second."""
-    q = health_monitor.subscribe()
-    try:
-        while True:
-            try:
-                snap = await asyncio.wait_for(q.get(), timeout=2.0)
-                await ws_manager.broadcast({"event": "health_update", "data": snap})
-            except asyncio.TimeoutError:
-                pass
-    finally:
-        health_monitor.unsubscribe(q)
-
-
-# ── App lifespan ──────────────────────────────────────────────────────────────
+# ── Lifespan (startup / shutdown) ────────────────────────────────────────────
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Startup
-    await memory_manager.init_db()
-    health_monitor.start()
-    asyncio.create_task(_health_broadcast_loop())
-    logger.success("S.E.R.A v{} online.", settings.app_version)
+    """Application lifecycle management."""
+    settings.print_service_status()
+
+    # Initialize Redis
+    from backend.core.redis_client import get_redis
+    await get_redis()
+
+    # Initialize PostgreSQL
+    from backend.core.postgres import get_db
+    await get_db()
+
+    # Initialize Qdrant collections
+    try:
+        from backend.memory.semantic import init_collections
+        await init_collections()
+    except Exception as e:
+        logger.warning("Qdrant init skipped: {}", e)
+
+    # Check Ollama
+    from backend.core.ollama_client import get_ollama
+    ollama = get_ollama()
+    if await ollama.is_healthy():
+        models = await ollama.list_models()
+        logger.success("Ollama connected — {} models available", len(models))
+        if models:
+            logger.info("Models: {}", ", ".join(models[:10]))
+    else:
+        logger.warning("Ollama not running at {}. Start with: ollama serve", settings.ollama_base_url)
+
+    # Initialize safety manager
+    from backend.core.safety import safety_manager, ExecutionMode
+    mode_map = {
+        "supervised": ExecutionMode.SUPERVISED,
+        "autopilot": ExecutionMode.AUTOPILOT,
+        "lockdown": ExecutionMode.LOCKDOWN,
+    }
+    safety_manager.set_mode(mode_map.get(settings.execution_mode, ExecutionMode.SUPERVISED))
+
+    logger.success("S.E.R.A. OS v{} online ✨ (local-first)", settings.app_version)
     yield
-    # Shutdown
-    health_monitor.stop()
-    from backend.search_engine import search_engine
-    await search_engine.close()
-    from backend.agent_core import ollama_client
-    await ollama_client.close()
-    logger.info("S.E.R.A offline.")
+
+    # Cleanup
+    from backend.core.postgres import close_pg_pool
+    await close_pg_pool()
+    await ollama.close()
+    logger.info("S.E.R.A. OS shutdown complete")
 
 
-# ── FastAPI app ───────────────────────────────────────────────────────────────
+# ── App ──────────────────────────────────────────────────────────────────────
 
 app = FastAPI(
-    title="S.E.R.A",
+    title=settings.app_name,
     version=settings.app_version,
+    description="Sovereign AI operating system — local-first, cloud-optional",
     lifespan=lifespan,
 )
 
+# CORS
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[settings.frontend_url, "http://localhost:3000"],
+    allow_origins=settings.cors_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-app.include_router(telecom_router)
+# ── Route Registration ───────────────────────────────────────────────────────
+
+from backend.api.routes.health import router as health_router
+from backend.api.routes.auth import router as auth_router
+from backend.api.routes.chat import router as chat_router
+from backend.api.routes.memory import router as memory_router
+from backend.api.routes.perception import router as perception_router
+from backend.api.routes.automation import router as automation_router
+
+app.include_router(health_router, tags=["Health"])
+app.include_router(auth_router, prefix="/api/v1/auth", tags=["Auth"])
+app.include_router(chat_router, prefix="/api/v1", tags=["Chat"])
+app.include_router(memory_router, prefix="/api/v1/memory", tags=["Memory"])
+app.include_router(perception_router, prefix="/api/v1/perception", tags=["Perception"])
+app.include_router(automation_router, prefix="/api/v1/automation", tags=["Automation"])
 
 
-# ── Pydantic payload models ───────────────────────────────────────────────────
+# ── WebSocket ────────────────────────────────────────────────────────────────
 
-class ChatRequest(BaseModel):
-    message: str
-    session_id: str = ""
-    language: str = ""
-    voice: str = ""
+class ConnectionManager:
+    def __init__(self):
+        self.active: dict[str, WebSocket] = {}
 
+    async def connect(self, user_id: str, ws: WebSocket):
+        await ws.accept()
+        self.active[user_id] = ws
+        logger.info("WS connected: {}", user_id[:16])
 
-class VoiceSwitchRequest(BaseModel):
-    voice: str            # jarvis | edith | donna
-
-
-class LanguageSwitchRequest(BaseModel):
-    language: str         # english | hindi | hinglish
-
-
-# ── REST endpoints ────────────────────────────────────────────────────────────
-
-@app.post("/api/chat")
-async def chat(req: ChatRequest):
-    """
-    Streaming text chat.
-    Returns Server-Sent Events: data: <token>\n\n
-    """
-    session_id = req.session_id or str(uuid.uuid4())
-    language   = req.language or settings.default_language
-    health     = health_monitor.latest
-
-    async def event_stream():
-        async for token in agent.run(
-            user_input=req.message,
-            session_id=session_id,
-            language=language,
-            voice=req.voice or settings.default_voice,
-            health_data=health,
-            stream=True,
-        ):
-            yield f"data: {json.dumps({'token': token})}\n\n"
-        yield f"data: {json.dumps({'event': 'done'})}\n\n"
-
-    return StreamingResponse(event_stream(), media_type="text/event-stream")
+    def disconnect(self, user_id: str):
+        self.active.pop(user_id, None)
+        logger.info("WS disconnected: {}", user_id[:16])
 
 
-@app.post("/api/audio/transcribe")
-async def transcribe(file: UploadFile = File(...)):
-    """
-    Upload a WAV/WebM audio file → JSON with transcribed text.
-    The frontend streams audio in WebM; we accept both formats.
-    """
-    audio_bytes = await file.read()
-    if not audio_bytes:
-        raise HTTPException(status_code=400, detail="Empty audio file")
-
-    result = await transcribe_audio(audio_bytes)
-    # Also analyse speech energy for health monitor context
-    energy = analyse_speech_energy(audio_bytes)
-    result["speech_energy"] = energy
-    return JSONResponse(result)
+ws_manager = ConnectionManager()
 
 
-@app.post("/api/audio/speak")
-async def speak(req: ChatRequest):
-    """
-    Text → streaming PCM audio (float32, 24 kHz, mono).
-    Frontend receives binary chunks and feeds them to the WebAudio API.
-    """
-    voice = req.voice or settings.default_voice
-
-    async def audio_stream():
-        async for chunk in stream_speech(req.message, voice=voice):
-            yield chunk
-
-    return StreamingResponse(audio_stream(), media_type="audio/pcm")
-
-
-@app.post("/api/audio/speak/wav")
-async def speak_wav(req: ChatRequest):
-    """
-    Text → complete WAV file (used for download / non-streaming contexts).
-    """
-    voice = req.voice or settings.default_voice
-    wav = await synthesise_speech(req.message, voice=voice)
-    return StreamingResponse(
-        iter([wav]),
-        media_type="audio/wav",
-        headers={"Content-Disposition": "inline; filename=sera.wav"},
-    )
-
-
-@app.get("/api/health/latest")
-async def health_latest():
-    return JSONResponse(health_monitor.latest)
-
-
-@app.get("/api/system/metrics")
-async def system_metrics():
-    return JSONResponse(get_system_metrics())
-
-
-@app.post("/api/voice/switch")
-async def switch_voice(req: VoiceSwitchRequest):
-    allowed = ("jarvis", "edith", "donna")
-    if req.voice not in allowed:
-        raise HTTPException(status_code=400, detail=f"Voice must be one of {allowed}")
-    settings.default_voice = req.voice
-    # Broadcast to all WS clients
-    await ws_manager.broadcast({
-        "event": "voice_changed",
-        "data": {"voice": req.voice, "display": voice_display_name(req.voice)},
-    })
-    return {"voice": req.voice, "display": voice_display_name(req.voice)}
-
-
-@app.post("/api/language/switch")
-async def switch_language(req: LanguageSwitchRequest):
-    allowed = ("english", "hindi", "hinglish")
-    if req.language not in allowed:
-        raise HTTPException(status_code=400, detail=f"Language must be one of {allowed}")
-    persona_engine.set_language(req.language)
-    settings.default_language = req.language
-    return {"language": req.language}
-
-
-@app.get("/api/screenshot")
-async def screenshot():
-    b64 = take_screenshot()
-    return {"image": b64}
-
-
-@app.get("/api/memory/notes")
-async def list_notes():
-    return {"notes": memory_manager.list_notes()}
-
-
-@app.get("/api/memory/notes/{filename}")
-async def get_note(filename: str):
-    content = memory_manager.load_note(filename)
-    if not content:
-        raise HTTPException(status_code=404, detail="Note not found")
-    return {"filename": filename, "content": content}
-
-
-# ── WebSocket ─────────────────────────────────────────────────────────────────
-
-@app.websocket("/ws/{session_id}")
-async def websocket_endpoint(websocket: WebSocket, session_id: str):
-    await ws_manager.connect(session_id, websocket)
-
-    # ── Send greeting immediately on connect ──────────────────────────────
-    try:
-        greeting_voice = settings.default_voice
-        greeting_text  = persona_engine.get_greeting()
-        await ws_manager.send(session_id, {"event": "token", "data": greeting_text})
-        await ws_manager.send(session_id, {"event": "response_done", "data": greeting_text})
-        wav = await synthesise_speech(greeting_text, voice=greeting_voice)
-        b64 = base64.b64encode(wav).decode()
-        await ws_manager.send(session_id, {"event": "audio", "data": b64})
-    except Exception as _e:
-        logger.warning("Greeting failed: {}", _e)
-
+@app.websocket("/ws/{user_id}")
+async def websocket_endpoint(ws: WebSocket, user_id: str):
+    await ws_manager.connect(user_id, ws)
     try:
         while True:
-            raw = await websocket.receive_text()
-            try:
-                msg = json.loads(raw)
-            except json.JSONDecodeError:
-                await ws_manager.send(session_id, {"error": "Invalid JSON"})
-                continue
+            data = await ws.receive_json()
 
-            msg_type = msg.get("type", "chat")
-
-            # ── Text chat ──────────────────────────────────────────────────
-            if msg_type == "chat":
-                text    = msg.get("text", "").strip()
-                lang    = msg.get("language", settings.default_language)
-                voice   = msg.get("voice", settings.default_voice)
-                health  = health_monitor.latest
+            if data.get("type") == "chat":
+                text = data.get("text", "").strip()
+                session_id = data.get("session_id", str(uuid.uuid4()))
+                persona = data.get("persona", "donna")
+                language = data.get("language", "english")
 
                 if not text:
                     continue
 
-                # Stream tokens back
-                full_response: list[str] = []
-                async for token in agent.run(
-                    user_input=text,
+                # Send thinking indicator + gesture hint
+                await ws.send_json({"event": "thinking", "data": "Processing..."})
+                await ws.send_json({"event": "gesture_hint", "data": {"gesture": "THINK_TILT"}})
+
+                # Try streaming first
+                try:
+                    from backend.agents.sera_agent import (
+                        SeraState, _classify_needs_tools, classify_intent,
+                        execute_with_ollama, persist_conversation,
+                        retrieve_context, run_agent, stream_response,
+                    )
+                    from backend.core.ollama_client import get_ollama
+                    from backend.utils.security import sanitize_input
+
+                    ollama = get_ollama()
+                    if await ollama.is_healthy():
+                        state = SeraState(user_id=user_id, session_id=session_id,
+                                          message=sanitize_input(text),
+                                          persona=persona, language=language)
+                        state.intent = await classify_intent(state)
+                        state.retrieved_context = await retrieve_context(state)
+
+                        # Tool-capable path: run the agent loop (non-streaming),
+                        # surface EXECUTING state, persist, and return.
+                        if state.intent != "chat" or await _classify_needs_tools(state.message):
+                            await ws.send_json({"event": "executing", "data": "Using tools..."})
+                            full_response = await execute_with_ollama(state)
+                            await persist_conversation(state)
+                        else:
+                            full_response = ""
+                            async for token in stream_response(state):
+                                full_response += token
+                                await ws.send_json({"event": "token", "data": token})
+                            state.final_response = full_response
+                            await persist_conversation(state)
+
+                        await ws.send_json({
+                            "event": "response_done",
+                            "data": full_response,
+                            "metadata": {
+                                "intent": state.intent,
+                                "provider": "ollama",
+                                "model": state.metadata.get("model", settings.model_reasoning),
+                                "tools_used": [t.get("tool", "") for t in state.tool_results],
+                                "persona": state.persona,
+                                "language": state.language,
+                            },
+                        })
+
+                        # ── Phase 5C: Emotion + Phase 5D: Gesture hint ──────────────
+                        try:
+                            from backend.emotion.senticore import get_senticore
+                            emotion = get_senticore().classify(
+                                user_message=text,
+                                agent_response=full_response,
+                                session_id=session_id,
+                            )
+                            await ws.send_json({
+                                "event": "emotion_update",
+                                "data": {"emotion": emotion},
+                            })
+                            # Derive gesture from emotion
+                            _EMOTION_GESTURE = {
+                                "JOY":      "JOY_LIFT",
+                                "CONCERN":  "CONCERN_LEAN",
+                                "THINKING": "THINK_TILT",
+                                "FOCUSED":  "SPEAK_EMPHASIS",
+                                "WARM":     "IDLE_NOD",
+                            }
+                            gesture = _EMOTION_GESTURE.get(emotion)
+                            if gesture:
+                                await ws.send_json({
+                                    "event": "gesture_hint",
+                                    "data": {"gesture": gesture},
+                                })
+                        except Exception as _e:
+                            logger.debug("SentiCore skipped: {}", _e)
+
+                        continue
+                except Exception as e:
+                    logger.debug("Stream fallback: {}", e)
+
+                # Non-streaming fallback
+                from backend.agents.sera_agent import run_agent
+                result = await run_agent(
+                    user_id=user_id,
                     session_id=session_id,
-                    language=lang,
-                    voice=voice,
-                    health_data=health,
-                    stream=True,
-                ):
-                    full_response.append(token)
-                    await ws_manager.send(session_id, {"event": "token", "data": token})
+                    message=text,
+                )
 
-                response_text = "".join(full_response).strip()
-                await ws_manager.send(session_id, {"event": "response_done", "data": response_text})
+                await ws.send_json({
+                    "event": "response_done",
+                    "data": result["response"],
+                    "metadata": result.get("metadata", {}),
+                })
 
-                # Synthesise TTS and send audio
-                if response_text:
-                    wav = await synthesise_speech(response_text, voice=voice)
-                    b64 = base64.b64encode(wav).decode()
-                    await ws_manager.send(session_id, {"event": "audio", "data": b64})
-
-            # ── Voice input (audio bytes as base64) ─────────────────────────
-            elif msg_type == "voice_input":
-                audio_b64 = msg.get("audio", "")
-                if not audio_b64:
-                    continue
-                audio_bytes = base64.b64decode(audio_b64)
-                stt_result  = await transcribe_audio(audio_bytes)
-                transcript  = stt_result.get("text", "")
-
-                await ws_manager.send(session_id, {"event": "transcription", "data": transcript})
-
-                if transcript:
-                    lang  = msg.get("language", settings.default_language)
-                    voice = msg.get("voice", settings.default_voice)
-                    await ws_manager.send(session_id, {"event": "thinking"})
-
-                    full_response: list[str] = []
-                    async for token in agent.run(
-                        user_input=transcript,
+                # ── Phase 5C: Emotion + Phase 5D: Gesture hint (fallback path) ─
+                try:
+                    from backend.emotion.senticore import get_senticore
+                    emotion = get_senticore().classify(
+                        user_message=text,
+                        agent_response=result["response"],
                         session_id=session_id,
-                        language=lang,
-                        voice=voice,
-                        health_data=health_monitor.latest,
-                        stream=True,
-                    ):
-                        full_response.append(token)
-                        await ws_manager.send(session_id, {"event": "token", "data": token})
+                    )
+                    await ws.send_json({
+                        "event": "emotion_update",
+                        "data": {"emotion": emotion},
+                    })
+                    _EMOTION_GESTURE = {
+                        "JOY":      "JOY_LIFT",
+                        "CONCERN":  "CONCERN_LEAN",
+                        "THINKING": "THINK_TILT",
+                        "FOCUSED":  "SPEAK_EMPHASIS",
+                        "WARM":     "IDLE_NOD",
+                    }
+                    gesture = _EMOTION_GESTURE.get(emotion)
+                    if gesture:
+                        await ws.send_json({
+                            "event": "gesture_hint",
+                            "data": {"gesture": gesture},
+                        })
+                except Exception as _e:
+                    logger.debug("SentiCore skipped: {}", _e)
 
-                    response_text = "".join(full_response).strip()
-                    await ws_manager.send(session_id, {"event": "response_done", "data": response_text})
+            elif data.get("type") == "approve":
+                # Handle safety approval
+                from backend.core.safety import safety_manager
+                request_id = data.get("request_id", "")
+                ok = safety_manager.approve(request_id)
+                await ws.send_json({"event": "approved" if ok else "approval_failed", "data": request_id})
 
-                    if response_text:
-                        wav = await synthesise_speech(response_text, voice=voice)
-                        b64_audio = base64.b64encode(wav).decode()
-                        await ws_manager.send(session_id, {"event": "audio", "data": b64_audio})
+            elif data.get("type") == "deny":
+                # Handle safety denial
+                from backend.core.safety import safety_manager
+                request_id = data.get("request_id", "")
+                ok = safety_manager.deny(request_id)
+                await ws.send_json({"event": "denied" if ok else "approval_failed", "data": request_id})
 
-            # ── Ping / keepalive ─────────────────────────────────────────────
-            elif msg_type == "ping":
-                await ws_manager.send(session_id, {"event": "pong"})
+            elif data.get("type") == "set_mode":
+                from backend.core.safety import safety_manager, ExecutionMode
+                mode = data.get("mode", "supervised")
+                mode_map = {
+                    "supervised": ExecutionMode.SUPERVISED,
+                    "autopilot": ExecutionMode.AUTOPILOT,
+                    "lockdown": ExecutionMode.LOCKDOWN,
+                }
+                if mode in mode_map:
+                    safety_manager.set_mode(mode_map[mode])
+                    await ws.send_json({"event": "mode_changed", "data": mode})
 
     except WebSocketDisconnect:
-        ws_manager.disconnect(session_id)
-
-
-# ── Entry point ───────────────────────────────────────────────────────────────
-
-if __name__ == "__main__":
-    import uvicorn
-    uvicorn.run(
-        "backend.main:app",
-        host=settings.host,
-        port=settings.port,
-        reload=settings.debug,
-        log_level="info",
-    )
+        ws_manager.disconnect(user_id)
+    except Exception as e:
+        logger.error("WS error: {}", e)
+        ws_manager.disconnect(user_id)

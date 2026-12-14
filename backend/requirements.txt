@@ -1,0 +1,54 @@
+# ═══════════════════════════════════════════════════════════════════════════════
+# S.E.R.A. OS — Python Dependencies (Local-First)
+# All core AI runs locally. Cloud APIs are optional.
+# ═══════════════════════════════════════════════════════════════════════════════
+
+# ── Core Framework ──────────────────────────────────────────────────────────
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
+python-dotenv>=1.0.0
+pydantic>=2.9.0
+pydantic-settings>=2.5.0
+python-multipart>=0.0.9
+
+# ── HTTP / Networking ───────────────────────────────────────────────────────
+httpx>=0.27.0
+websockets>=12.0
+
+# ── Database (Local-First) ──────────────────────────────────────────────────
+asyncpg>=0.30.0
+redis[hiredis]>=5.0.0
+qdrant-client>=1.10.0
+
+# ── Logging ─────────────────────────────────────────────────────────────────
+loguru>=0.7.0
+
+# ── Security / Auth ─────────────────────────────────────────────────────────
+pyjwt[crypto]>=2.9.0
+cryptography>=43.0.0
+
+# ── Search ──────────────────────────────────────────────────────────────────
+duckduckgo-search>=6.0.0
+
+# ── Automation ──────────────────────────────────────────────────────────────
+playwright>=1.47.0
+pyautogui>=0.9.54
+
+# ── Voice Stack (Local) ────────────────────────────────────────────────────
+faster-whisper>=1.0.3
+kokoro-onnx>=0.3.3
+soundfile>=0.12.1
+webrtcvad>=2.0.10
+
+# ── Cloud Enhancements (OPTIONAL) ──────────────────────────────────────────
+# anthropic>=0.34.0     # Claude API (optional cloud LLM)
+# supabase>=2.8.0       # Cloud DB (optional override)
+# tavily-python>=0.4.0  # Tavily search (optional)
+
+# ── Media & Vision ────────────────────────────────────────────────────────────
+pillow>=10.4.0
+pytesseract>=0.3.13
+
+# ── Embeddings (HuggingFace fallback) ──────────────────────────────────────
+# sentence-transformers>=3.0.0
+# torch>=2.4.0

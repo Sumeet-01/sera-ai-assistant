@@ -1,49 +1,64 @@
-/**
- * S.E.R.A — Backend API client
- */
+const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
-const BASE = process.env.NEXT_PUBLIC_BACKEND_URL || "http://localhost:8000";
+interface ApiOptions {
+  method?: string;
+  body?: Record<string, unknown>;
+  token?: string;
+}
 
-export async function switchVoice(voice: "jarvis" | "edith" | "donna") {
-  const res = await fetch(`${BASE}/api/voice/switch`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ voice }),
+export async function api<T = Record<string, unknown>>(
+  path: string,
+  options: ApiOptions = {}
+): Promise<T> {
+  const { method = "GET", body, token } = options;
+
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+  };
+
+  if (token) {
+    headers["Authorization"] = `Bearer ${token}`;
+  }
+
+  const res = await fetch(`${API_URL}${path}`, {
+    method,
+    headers,
+    body: body ? JSON.stringify(body) : undefined,
   });
+
+  if (!res.ok) {
+    const error = await res.json().catch(() => ({ message: "Request failed" }));
+    throw new Error(error.detail || error.message || `HTTP ${res.status}`);
+  }
+
   return res.json();
 }
 
-export async function switchLanguage(language: "english" | "hindi" | "hinglish") {
-  const res = await fetch(`${BASE}/api/language/switch`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ language }),
-  });
-  return res.json();
-}
+export const seraApi = {
+  health: () => api("/health"),
 
-export async function fetchHealthLatest() {
-  const res = await fetch(`${BASE}/api/health/latest`);
-  return res.json();
-}
+  chat: (message: string, sessionId: string) =>
+    api("/api/v1/chat", {
+      method: "POST",
+      body: { message, session_id: sessionId },
+    }),
 
-export async function fetchSystemMetrics() {
-  const res = await fetch(`${BASE}/api/system/metrics`);
-  return res.json();
-}
+  getSessions: (token?: string) =>
+    api("/api/v1/sessions", { token }),
 
-export async function transcribeAudio(blob: Blob): Promise<{ text: string; language: string }> {
-  const fd = new FormData();
-  fd.append("file", blob, "audio.webm");
-  const res = await fetch(`${BASE}/api/audio/transcribe`, { method: "POST", body: fd });
-  return res.json();
-}
+  createSession: (token?: string) =>
+    api("/api/v1/sessions", { method: "POST", token }),
 
-export async function speakText(text: string, voice: string): Promise<ArrayBuffer> {
-  const res = await fetch(`${BASE}/api/audio/speak/wav`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ message: text, voice }),
-  });
-  return res.arrayBuffer();
-}
+  getMessages: (sessionId: string, token?: string) =>
+    api(`/api/v1/sessions/${sessionId}/messages`, { token }),
+
+  getMemoryFacts: (token?: string) =>
+    api("/api/v1/memory/facts", { token }),
+
+  searchMemory: (query: string, token?: string) =>
+    api("/api/v1/memory/search", {
+      method: "POST",
+      body: { query, top_k: 10 },
+      token,
+    }),
+};

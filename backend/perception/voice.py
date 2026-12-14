@@ -1,0 +1,200 @@
+"""
+S.E.R.A. OS — Voice Stack (Local-First)
+Speech-to-Text via faster-whisper | Text-to-Speech via kokoro-onnx.
+
+Fix log (Phase 5D+):
+  - voices.bin (binary) replaces voices.json (pickled, wrong format)
+  - Added macOS system TTS fallback so voice ALWAYS works even if Kokoro fails
+  - generate_speech returns silence-safe bytes (never raises to caller)
+"""
+
+from __future__ import annotations
+
+import io
+import os
+import subprocess
+import tempfile
+import wave
+from pathlib import Path
+
+import numpy as np
+import soundfile as sf
+from loguru import logger
+
+from backend.core.config import settings
+
+# ── Model state ──────────────────────────────────────────────────────────────
+_stt_model = None
+_tts_model  = None
+
+MODELS_DIR = Path("backend/data/models")
+MODELS_DIR.mkdir(parents=True, exist_ok=True)
+
+# Prefer the new binary voices file; fall back to old json name if somehow present
+_VOICES_BIN  = MODELS_DIR / "voices.bin"
+_VOICES_V1   = MODELS_DIR / "voices-v1.0.bin"
+_MODEL_ONNX  = MODELS_DIR / "kokoro-v0_19.onnx"
+
+
+def _find_voices_file() -> Path | None:
+    for p in (_VOICES_BIN, _VOICES_V1):
+        if p.exists():
+            return p
+    return None
+
+
+# ── STT (faster-whisper) ──────────────────────────────────────────────────────
+
+def get_stt_model():
+    global _stt_model
+    if _stt_model is None:
+        try:
+            from faster_whisper import WhisperModel
+            logger.info("Loading STT model: {}", settings.whisper_model)
+            device       = settings.whisper_device
+            compute_type = "int8" if device == "cpu" else "float16"
+            _stt_model   = WhisperModel(settings.whisper_model, device=device, compute_type=compute_type)
+        except Exception as e:
+            logger.error("Failed to load STT model: {}", e)
+            raise
+    return _stt_model
+
+
+async def transcribe_audio(audio_data: bytes, language: str = "en") -> dict:
+    """Transcribe audio bytes using faster-whisper."""
+    try:
+        model    = get_stt_model()
+        audio_io = io.BytesIO(audio_data)
+        segments, info = model.transcribe(audio_io, beam_size=5, language=language)
+        text = " ".join(s.text for s in segments)
+        return {
+            "text": text.strip(),
+            "language": info.language,
+            "language_probability": info.language_probability,
+            "status": "ok",
+        }
+    except Exception as e:
+        logger.error("STT Error: {}", e)
+        return {"text": "", "status": "error", "error": str(e)}
+
+
+# ── TTS (kokoro-onnx, with macOS say fallback) ────────────────────────────────
+
+def get_tts_model():
+    """
+    Lazy-load Kokoro TTS model.
+
+    Requires:
+      - backend/data/models/kokoro-v0_19.onnx
+      - backend/data/models/voices.bin  (binary format, NOT voices.json)
+
+    Download voices.bin:
+      curl -L https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin
+           -o backend/data/models/voices.bin
+    """
+    global _tts_model
+    if _tts_model is None:
+        voices = _find_voices_file()
+        if not _MODEL_ONNX.exists():
+            raise FileNotFoundError(f"Kokoro ONNX model not found at {_MODEL_ONNX}")
+        if voices is None:
+            raise FileNotFoundError(
+                "voices.bin not found. Run: "
+                "curl -L https://github.com/thewh1teagle/kokoro-onnx/releases/download/"
+                "model-files-v1.0/voices-v1.0.bin -o backend/data/models/voices.bin"
+            )
+        try:
+            from kokoro_onnx import Kokoro
+            logger.info("Loading Kokoro TTS: model={} voices={}", _MODEL_ONNX.name, voices.name)
+            _tts_model = Kokoro(str(_MODEL_ONNX), str(voices))
+            logger.success("Kokoro TTS loaded ✅")
+        except Exception as e:
+            logger.error("Failed to load Kokoro TTS: {}", e)
+            raise
+    return _tts_model
+
+
+def _macos_say_fallback(text: str, lang: str = "en-us") -> bytes:
+    """
+    Generate speech using macOS built-in 'say' command.
+    Voice matched to language: Lekha (hi_IN) for Hindi, Samantha otherwise.
+    Returns WAV bytes. Used when Kokoro is unavailable.
+    """
+    say_voice = "Lekha" if lang.startswith("hi") else "Samantha"
+    with tempfile.NamedTemporaryFile(suffix=".aiff", delete=False) as aiff_f:
+        aiff_path = aiff_f.name
+
+    with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as wav_f:
+        wav_path = wav_f.name
+
+    try:
+        # Use 'say' to write AIFF
+        subprocess.run(
+            ["say", "-v", say_voice, "-o", aiff_path, text],
+            check=True,
+            capture_output=True,
+            timeout=30,
+        )
+        # Convert AIFF → WAV using afconvert
+        subprocess.run(
+            ["afconvert", "-f", "WAVE", "-d", "LEI16@22050", aiff_path, wav_path],
+            check=True,
+            capture_output=True,
+            timeout=15,
+        )
+        with open(wav_path, "rb") as f:
+            return f.read()
+    except Exception as e:
+        logger.warning("macOS say fallback failed: {} — returning silence", e)
+        return _silence_wav()
+    finally:
+        for p in (aiff_path, wav_path):
+            if os.path.exists(p):
+                os.remove(p)
+
+
+def _silence_wav(duration_s: float = 1.0, sample_rate: int = 22050) -> bytes:
+    """Return a short WAV of silence — guarantees the audio pipeline doesn't break."""
+    samples = np.zeros(int(duration_s * sample_rate), dtype=np.float32)
+    buf = io.BytesIO()
+    sf.write(buf, samples, sample_rate, format="WAV")
+    return buf.getvalue()
+
+
+async def generate_speech(
+    text: str, voice: str = "af_bella", speed: float = 1.0, lang: str = "en-us",
+) -> bytes:
+    """
+    Generate WAV speech bytes from text.
+    Priority: Kokoro ONNX → macOS say → silence
+    Never raises — always returns valid WAV bytes.
+    """
+    if not text.strip():
+        return _silence_wav(0.5)
+
+    # 1. Try Kokoro (requested lang; English voices fall back to en-us.
+    #     Hindi NEVER falls back to en-us — that causes English-accented Hindi.)
+    attempt_langs = [lang]
+    if lang.startswith("en") and lang != "en-us":
+        attempt_langs.append("en-us")
+    for attempt_lang in attempt_langs:
+        try:
+            model = get_tts_model()
+            samples, sample_rate = model.create(text, voice=voice, speed=speed, lang=attempt_lang)
+            out = io.BytesIO()
+            sf.write(out, samples, sample_rate, format="WAV")
+            logger.debug("Kokoro TTS [{}|{}]: {} chars → {} bytes WAV", voice, attempt_lang, len(text), out.tell())
+            return out.getvalue()
+        except Exception as e:
+            logger.warning("Kokoro TTS [{}|{}] failed ({}), trying fallback", voice, attempt_lang, e)
+
+    # 2. macOS say fallback (language-matched voice)
+    try:
+        wav = _macos_say_fallback(text, lang=lang)
+        logger.info("macOS say TTS: {} bytes WAV", len(wav))
+        return wav
+    except Exception as e:
+        logger.error("Both TTS engines failed: {}", e)
+
+    # 3. Silence (pipeline still works, avatar just won't move mouth)
+    return _silence_wav(2.0)

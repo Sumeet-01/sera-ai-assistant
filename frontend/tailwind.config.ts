@@ -10,56 +10,45 @@ const config: Config = {
     extend: {
       colors: {
         sera: {
-          cyan:    "#00f5ff",
-          blue:    "#0066ff",
-          purple:  "#7c3aed",
-          pink:    "#ec4899",
-          glass:   "rgba(255,255,255,0.05)",
-          border:  "rgba(0,245,255,0.25)",
-          glow:    "rgba(0,245,255,0.15)",
+          bg: "#000000",
+          "bg-light": "#0a0a0a",
+          "bg-elevated": "#111111",
+          "bg-card": "rgba(255,255,255,0.03)",
+          accent: "#ffffff",
+          "accent-dim": "rgba(255,255,255,0.7)",
+          text: "#fafafa",
+          "text-secondary": "#888888",
+          muted: "#555555",
+          border: "rgba(255,255,255,0.08)",
+          "border-hover": "rgba(255,255,255,0.15)",
+          glass: "rgba(255,255,255,0.05)",
+          success: "#34d399",
+          warning: "#fbbf24",
+          error: "#f87171",
+          info: "#60a5fa",
         },
       },
       fontFamily: {
-        mono:  ["'JetBrains Mono'", "monospace"],
-        sans:  ["'Inter'", "sans-serif"],
-        orbi:  ["'Orbitron'", "sans-serif"],
+        sans: ["Inter", "-apple-system", "system-ui", "sans-serif"],
+        mono: ["JetBrains Mono", "SF Mono", "monospace"],
+      },
+      borderRadius: {
+        "2xl": "16px",
+        "3xl": "24px",
       },
       animation: {
-        "pulse-glow":  "pulseGlow 2s ease-in-out infinite",
-        "scan-line":   "scanLine 3s linear infinite",
-        "hud-enter":   "hudEnter 0.4s cubic-bezier(0.16,1,0.3,1) forwards",
-        "float":       "float 4s ease-in-out infinite",
-        "wave":        "wave 1.2s ease-in-out infinite",
-        "orbit":       "orbit 8s linear infinite",
+        "fade-in": "fadeIn 0.4s ease-out",
+        "slide-up": "slideUp 0.5s cubic-bezier(0.16, 1, 0.3, 1)",
       },
       keyframes: {
-        pulseGlow: {
-          "0%,100%": { boxShadow: "0 0 5px #00f5ff33, 0 0 20px #00f5ff22" },
-          "50%":     { boxShadow: "0 0 20px #00f5ff88, 0 0 60px #00f5ff44" },
+        fadeIn: {
+          "0%": { opacity: "0" },
+          "100%": { opacity: "1" },
         },
-        scanLine: {
-          "0%":   { transform: "translateY(-100%)" },
-          "100%": { transform: "translateY(100vh)" },
+        slideUp: {
+          "0%": { transform: "translateY(12px)", opacity: "0" },
+          "100%": { transform: "translateY(0)", opacity: "1" },
         },
-        hudEnter: {
-          "0%":   { opacity: "0", transform: "translateY(10px) scale(0.97)" },
-          "100%": { opacity: "1", transform: "translateY(0) scale(1)" },
-        },
-        float: {
-          "0%,100%": { transform: "translateY(0px)" },
-          "50%":     { transform: "translateY(-8px)" },
-        },
-        wave: {
-          "0%,100%": { transform: "scaleY(1)" },
-          "50%":     { transform: "scaleY(2.5)" },
-        },
-        orbit: {
-          "0%":   { transform: "rotate(0deg)" },
-          "100%": { transform: "rotate(360deg)" },
-        },
-      },
-      backdropBlur: {
-        glass: "20px",
       },
     },
   },

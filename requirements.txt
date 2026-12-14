@@ -52,6 +52,17 @@ pure-python-adb==0.3.0.dev0
 
 # ── Persistent memory & storage ───────────────────────────────────────
 aiosqlite==0.20.0
+asyncpg
+qdrant-client
+aioredis
+
+# ── Embeddings fallback (Ollama nomic-embed-text is primary) ───────────
+sentence-transformers
+torch
+
+# ── Testing ─────────────────────────────────────────────────────────────
+pytest
+pytest-asyncio
 
 # ── Search (SearXNG client) ───────────────────────────────────────────
 requests==2.32.3

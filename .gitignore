@@ -1,21 +1,65 @@
+# ── Environment & Secrets ─────────────────────────────────────────────────────
 .env
-.env.*
-!.env.example
+.env.local
+.env.*.local
 
-.venv/
-venv/
+# ── Python ────────────────────────────────────────────────────────────────────
 __pycache__/
 *.py[cod]
+*$py.class
+*.so
+.venv/
+venv/
+env/
+*.egg-info/
+dist/
+build/
+.eggs/
 
-frontend/node_modules/
-frontend/.next/
+# ── Node.js ───────────────────────────────────────────────────────────────────
+node_modules/
+.next/
+out/
+.vercel/
 
-*.log
-*_log.txt
-*.wav
+# ── Expo / React Native ──────────────────────────────────────────────────────
+.expo/
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+*.orig.*
 
+# ── IDEs ──────────────────────────────────────────────────────────────────────
 .vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
 
-ffmpeg-7.0.1-full_build-shared/
+# ── Data ──────────────────────────────────────────────────────────────────────
+*.db
+*.sqlite
+*.sqlite3
 data/
 memory/
+
+# ── Logs ──────────────────────────────────────────────────────────────────────
+*.log
+logs/
+
+# ── Docker ────────────────────────────────────────────────────────────────────
+docker-compose.override.yml
+
+# ── Testing ───────────────────────────────────────────────────────────────────
+.coverage
+htmlcov/
+.pytest_cache/
+
+# ── Build artifacts ───────────────────────────────────────────────────────────
+*.tgz
+*.tar.gz
+*.tsbuildinfo
