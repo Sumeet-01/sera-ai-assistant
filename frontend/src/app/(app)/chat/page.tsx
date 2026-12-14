@@ -72,8 +72,9 @@ export default function ChatPage() {
   const sessionId       = useRef(crypto.randomUUID());
   const ttsAbortRef     = useRef<AbortController | null>(null);
   const speakBufferRef  = useRef("");
-  const speakQueueRef   = useRef<string[]>([]);
-  const speakBusyRef    = useRef(false);
+  const chunkSeqRef     = useRef(0);
+  const deliverSeqRef   = useRef(0);
+  const pendingChunksRef = useRef(new Map<number, unknown>());
 
   // Persona/language refs (stable inside WS callbacks). Fixed values:
   const personaRef = useRef(persona);
@@ -111,7 +112,28 @@ export default function ChatPage() {
   // so S.E.R.A. starts talking while the rest is still being written.
   // Voice resolution happens server-side from persona + language.
 
-  const fetchSpeakChunk = useCallback(async (text: string, signal: AbortSignal) => {
+  // Deliver synthesized chunks to the voice player strictly in the
+  // order they were queued, even though fetches run in parallel.
+  // A null payload marks a failed chunk (skipped, queue unblocked).
+  const flushPendingChunks = useCallback(() => {
+    while (pendingChunksRef.current.has(deliverSeqRef.current)) {
+      const payload = pendingChunksRef.current.get(deliverSeqRef.current);
+      pendingChunksRef.current.delete(deliverSeqRef.current);
+      deliverSeqRef.current += 1;
+      if (payload) {
+        window.dispatchEvent(new CustomEvent("play-sera-voice", {
+          detail: { fullSyncPayload: payload },
+        }));
+      }
+    }
+  }, []);
+
+  const failChunk = useCallback((seq: number) => {
+    pendingChunksRef.current.set(seq, null);
+    flushPendingChunks();
+  }, [flushPendingChunks]);
+
+  const fetchSpeakChunk = useCallback(async (text: string, seq: number, signal: AbortSignal) => {
     try {
       const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
       const form = new FormData();
@@ -122,70 +144,68 @@ export default function ChatPage() {
       const res = await fetch(`${apiUrl}/api/v1/perception/tts/sync`, {
         method: "POST", body: form, signal, headers: authHeaders(),
       });
-      if (!res.ok || signal.aborted) return;
+      if (signal.aborted) return;
+      if (!res.ok) { failChunk(seq); return; }
       const data = await res.json();
       if (data.audio && !signal.aborted) {
-        window.dispatchEvent(new CustomEvent("play-sera-voice", {
-          detail: { fullSyncPayload: data },
-        }));
+        pendingChunksRef.current.set(seq, data);
+        flushPendingChunks();
+      } else if (!signal.aborted) {
+        failChunk(seq);
       }
     } catch (e: any) {
+      if (!signal.aborted) failChunk(seq);
       if (e?.name !== "AbortError") console.error('[S.E.R.A. Chat] chunk TTS error:', e);
-    } finally {
-      speakBusyRef.current = false;
-      pumpSpeakQueue();
     }
-  }, []);
+  }, [failChunk, flushPendingChunks]);
 
-  const pumpSpeakQueue = useCallback(() => {
-    if (speakBusyRef.current) return;
-    const next = speakQueueRef.current.shift();
-    if (!next || !ttsAbortRef.current) return;
-    speakBusyRef.current = true;
-    void fetchSpeakChunk(next, ttsAbortRef.current.signal);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fetchSpeakChunk]);
-
+  // Fire TTS requests immediately and in parallel (prefetch while
+  // earlier audio is still playing); delivery order is preserved by
+  // the sequence numbers in flushPendingChunks.
   const queueSpeakText = useCallback((text: string) => {
     const clean = text.trim();
     if (!clean || !ttsAbortRef.current || ttsAbortRef.current.signal.aborted) return;
-    speakQueueRef.current.push(clean);
-    pumpSpeakQueue();
-  }, [pumpSpeakQueue]);
+    const seq = chunkSeqRef.current++;
+    void fetchSpeakChunk(clean, seq, ttsAbortRef.current.signal);
+  }, [fetchSpeakChunk]);
 
-  /** Split complete sentences off the streaming buffer and queue them. */
+  /**
+   * Emit speakable chunks from the streaming buffer ASAP — like a human
+   * starting to talk before the full sentence is even finished:
+   *  1. Sentence end (. ! ?) fires immediately, whatever follows
+   *     (Hinglish next words are usually lowercase — the old regex
+   *     demanded a capital and therefore waited for the whole reply).
+   *  2. Clause boundary (, ;) fires once ~20 chars are ready, so a
+   *     long first sentence starts speaking mid-sentence.
+   *  3. Hard cap at 80 chars for boundary-less runs (code, lists).
+   */
   const speakStreamingText = useCallback((token: string) => {
     speakBufferRef.current += token;
-    const buf = speakBufferRef.current;
-    // Complete sentence: ends with . ! ? (optionally quoted) followed by
-    // whitespace+capital, or a newline. Minimum 12 chars to avoid fragments.
-    const re = /(.{12,}?[.!?]["']?(?:\s+(?=[A-Z0-9"\u0900-\u097F])|\n+\s*|\s*$))/g;
-    let match: RegExpExecArray | null;
-    let consumed = 0;
     let guard = 0;
-    while ((match = re.exec(buf)) !== null && guard < 20) {
-      guard += 1;
-      const sentence = match[1].trim();
-      if (sentence.length >= 12) {
-        queueSpeakText(sentence);
-        consumed = match.index + match[1].length;
-      } else {
-        break;
+    while (guard++ < 20) {
+      const buf = speakBufferRef.current;
+      const sent = buf.match(/^([\s\S]{6,}?[.!?]["'”’]?)(?=\s|$)/);
+      if (sent) {
+        queueSpeakText(sent[1]);
+        speakBufferRef.current = buf.slice(sent[0].length);
+        continue;
       }
-    }
-    if (consumed > 0) speakBufferRef.current = buf.slice(consumed);
-    // Safety cap: if buffer grows huge without sentence breaks (code etc.),
-    // speak it in 280-char slices at clause boundaries.
-    if (speakBufferRef.current.length > 420) {
-      const long = speakBufferRef.current;
-      const cut = Math.max(
-        long.lastIndexOf(", ", 280),
-        long.lastIndexOf("; ", 280),
-        long.lastIndexOf(" — ", 280),
-      );
-      const slice = (cut > 120 ? long.slice(0, cut + 1) : long.slice(0, 280)).trim();
-      if (slice) queueSpeakText(slice);
-      speakBufferRef.current = cut > 120 ? long.slice(cut + 1) : long.slice(280);
+      const commaAt = buf.indexOf(",");
+      const semiAt = buf.indexOf(";");
+      const clauseAt = Math.max(commaAt, semiAt);
+      if (clauseAt >= 20 && buf.length > clauseAt + 1) {
+        queueSpeakText(buf.slice(0, clauseAt + 1));
+        speakBufferRef.current = buf.slice(clauseAt + 1);
+        continue;
+      }
+      if (buf.length >= 80) {
+        const cut = buf.lastIndexOf(" ", 80);
+        const at = cut >= 40 ? cut : 80;
+        queueSpeakText(buf.slice(0, at));
+        speakBufferRef.current = buf.slice(at);
+        continue;
+      }
+      break;
     }
   }, [queueSpeakText]);
 
@@ -201,21 +221,19 @@ export default function ChatPage() {
     ttsAbortRef.current?.abort();
     ttsAbortRef.current = new AbortController();
     speakBufferRef.current = "";
-    speakQueueRef.current = [];
-    speakBusyRef.current = false;
+    chunkSeqRef.current = 0;
+    deliverSeqRef.current = 0;
+    pendingChunksRef.current.clear();
     requestInterrupt();
   }, [requestInterrupt]);
 
-  // Legacy full-text entry (HTTP fallback path reuses chunking below).
+  // HTTP fallback path: run the finished text through the same
+  // streaming chunker so prosody/chunking match the WS path.
   const triggerVoice = useCallback(async (text: string) => {
-    // Split the complete response into speakable chunks and queue them.
     speakBufferRef.current = "";
-    const parts = text.match(/.{24,}?[.!?]["']?(?:\s+|\n+|$)|.+$/g) ?? [text];
-    for (const part of parts) {
-      const clean = part.trim();
-      if (clean.length >= 4) queueSpeakText(clean);
-    }
-  }, [queueSpeakText]);
+    speakStreamingText(text);
+    flushSpeakBuffer();
+  }, [speakStreamingText, flushSpeakBuffer]);
 
   // ── WebSocket ──────────────────────────────────────────────────────────────
   useEffect(() => {

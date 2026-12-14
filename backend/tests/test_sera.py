@@ -375,6 +375,56 @@ def test_voices_endpoint_single_persona():
         assert [l["id"] for l in d["languages"]] == ["hinglish"]
 
 
+# ── Hindi TTS engine priority (Lekha > Kokoro on macOS) + cache ─────────────
+
+def _fake_tone_wav() -> bytes:
+    import io
+    import numpy as np
+    import soundfile as sf
+    buf = io.BytesIO()
+    sf.write(buf, (np.sin(np.arange(11025) * 0.05) * 0.3).astype("float32"), 22050, format="WAV")
+    return buf.getvalue()
+
+
+def test_hindi_tts_prefers_macos_lekha_and_caches(monkeypatch):
+    import asyncio
+    from backend.perception import voice as v
+
+    fake = _fake_tone_wav()
+    calls = []
+    monkeypatch.setattr(v, "_macos_say_fallback",
+                        lambda text, lang="en-us": calls.append(text) or fake)
+    monkeypatch.setattr(v.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(v, "get_tts_model",
+                        lambda: (_ for _ in ()).throw(AssertionError("Kokoro must not run")))
+    v._phrase_cache.clear()
+
+    out = asyncio.run(v.generate_speech("नमस्ते सुमीत", voice="hf_beta", lang="hi"))
+    assert out == fake and len(calls) == 1
+    # Second identical phrase is served from cache — no re-synthesis.
+    out2 = asyncio.run(v.generate_speech("नमस्ते सुमीत", voice="hf_beta", lang="hi"))
+    assert out2 == fake and len(calls) == 1
+
+
+def test_hindi_tts_falls_back_to_kokoro_when_lekha_silent(monkeypatch):
+    import asyncio
+    import numpy as np
+    from backend.perception import voice as v
+
+    monkeypatch.setattr(v, "_macos_say_fallback",
+                        lambda text, lang="en-us": v._silence_wav(0.5))
+    monkeypatch.setattr(v.platform, "system", lambda: "Darwin")
+
+    class FakeKokoro:
+        def create(self, text, voice="hf_beta", speed=1.0, lang="hi"):
+            return (np.sin(np.arange(22050) * 0.05) * 0.3).astype("float32"), 22050
+
+    monkeypatch.setattr(v, "get_tts_model", lambda: FakeKokoro())
+    v._phrase_cache.clear()
+    out = asyncio.run(v.generate_speech("धन्यवाद", voice="hf_beta", lang="hi"))
+    assert not v._wav_is_silence(out)
+
+
 def test_memory_facts_routes_respond():
     """REST memory routes are served by the unified Postgres layer
     (empty-but-well-formed when Postgres is unavailable)."""

@@ -7,6 +7,7 @@ Pipeline: Intent → Context → Route → Execute → Memory → Response
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 import uuid
@@ -735,12 +736,11 @@ async def run_agent(
         # Sanitize
         state.message = sanitize_input(message)
 
-        # Step 1: Classify intent
-        state.intent = await classify_intent(state)
+        # Steps 1+2 concurrently (independent): classify + retrieve memory
+        state.intent, state.retrieved_context = await asyncio.gather(
+            classify_intent(state), retrieve_context(state),
+        )
         logger.info("Intent: {} | user={} | session={}", state.intent, str(parsed_user_id)[:8], str(parsed_session_id)[:8])
-
-        # Step 2: Retrieve context
-        state.retrieved_context = await retrieve_context(state)
 
         # Step 3: Execute
         state.final_response = await execute_with_ollama(state)

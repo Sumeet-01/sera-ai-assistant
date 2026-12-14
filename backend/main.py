@@ -6,6 +6,7 @@ Cloud enhancement: Anthropic (optional)
 
 from __future__ import annotations
 
+import asyncio
 import json
 import secrets
 import uuid
@@ -202,8 +203,11 @@ async def websocket_endpoint(ws: WebSocket, user_id: str,
                         state = SeraState(user_id=user_id, session_id=session_id,
                                           message=sanitize_input(text),
                                           persona=persona, language=language)
-                        state.intent = await classify_intent(state)
-                        state.retrieved_context = await retrieve_context(state)
+                        # Run concurrently: first token arrives after the
+                        # slower of the two, not their sum.
+                        state.intent, state.retrieved_context = await asyncio.gather(
+                            classify_intent(state), retrieve_context(state),
+                        )
 
                         # Tool-capable path: run the agent loop (non-streaming),
                         # surface EXECUTING state, persist, and return.

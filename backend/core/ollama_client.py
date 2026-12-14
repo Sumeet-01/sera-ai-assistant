@@ -79,6 +79,7 @@ class OllamaClient:
             "model": model,
             "messages": messages,
             "stream": False,
+            "keep_alive": "30m",  # avoid cold-reload latency between turns
             "options": {
                 "temperature": temperature,
                 "num_predict": max_tokens,
@@ -115,6 +116,7 @@ class OllamaClient:
             "model": model,
             "messages": messages,
             "stream": True,
+            "keep_alive": "30m",
             "options": {
                 "temperature": temperature,
                 "num_predict": max_tokens,
@@ -159,6 +161,7 @@ class OllamaClient:
             "model": model,
             "prompt": prompt,
             "stream": False,
+            "keep_alive": "30m",
             "options": {
                 "temperature": temperature,
                 "num_predict": max_tokens,
@@ -189,6 +192,7 @@ class OllamaClient:
             r = await client.post("/api/embeddings", json={
                 "model": model,
                 "prompt": text,
+                "keep_alive": "30m",
             })
             r.raise_for_status()
             return r.json().get("embedding", [])

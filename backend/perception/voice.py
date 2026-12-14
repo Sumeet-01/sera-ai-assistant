@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import io
 import os
+import platform
 import subprocess
 import tempfile
 import wave
@@ -26,6 +27,19 @@ from backend.core.config import settings
 # ── Model state ──────────────────────────────────────────────────────────────
 _stt_model = None
 _tts_model  = None
+
+# Phrase cache: repeated short phrases ("Namaste Sumeet", acknowledgements)
+# synthesize once, then replay instantly.
+_phrase_cache: dict[tuple, bytes] = {}
+_PHRASE_CACHE_MAX = 200
+
+
+def _wav_is_silence(wav_bytes: bytes) -> bool:
+    try:
+        data, _sr = sf.read(io.BytesIO(wav_bytes))
+        return bool(data.size == 0 or float(abs(data).max()) < 0.001)
+    except Exception:
+        return False
 
 MODELS_DIR = Path("backend/data/models")
 MODELS_DIR.mkdir(parents=True, exist_ok=True)
@@ -166,12 +180,44 @@ async def generate_speech(
     text: str, voice: str = "af_bella", speed: float = 1.0, lang: str = "en-us",
 ) -> bytes:
     """
-    Generate WAV speech bytes from text.
-    Priority: Kokoro ONNX → macOS say → silence
-    Never raises — always returns valid WAV bytes.
+    Generate WAV speech bytes from text. Never raises.
+
+    Engine priority:
+      Hindi on macOS: built-in Lekha (hi_IN) voice first — benchmarked
+        2026-12-14 against Kokoro hf_alpha/hf_beta (garbled Hindi) and
+        Edge Neural (best quality but 1–15s network latency): Lekha was
+        near-perfectly intelligible at ~0.5s per sentence.
+      Otherwise: Kokoro ONNX → macOS say → silence.
+    Identical phrases are served from an in-memory cache.
     """
     if not text.strip():
         return _silence_wav(0.5)
+
+    cache_key = (text, voice, round(float(speed), 2), lang)
+    if cache_key in _phrase_cache:
+        return _phrase_cache[cache_key]
+
+    wav = await _generate_speech_uncached(text, voice, speed, lang)
+
+    if len(_phrase_cache) >= _PHRASE_CACHE_MAX:
+        _phrase_cache.pop(next(iter(_phrase_cache)))
+    _phrase_cache[cache_key] = wav
+    return wav
+
+
+async def _generate_speech_uncached(
+    text: str, voice: str, speed: float, lang: str,
+) -> bytes:
+    # 0. macOS Lekha for Hindi (best local Hindi pronunciation + fast).
+    if lang.startswith("hi") and platform.system() == "Darwin":
+        try:
+            wav = _macos_say_fallback(text, lang="hi")
+            if not _wav_is_silence(wav):
+                logger.debug("macOS Lekha TTS: {} chars → {} bytes WAV", len(text), len(wav))
+                return wav
+            logger.warning("macOS Lekha returned silence, trying Kokoro")
+        except Exception as e:
+            logger.warning("macOS Lekha TTS failed ({}), trying Kokoro", e)
 
     # 1. Try Kokoro (requested lang; English voices fall back to en-us.
     #     Hindi NEVER falls back to en-us — that causes English-accented Hindi.)
