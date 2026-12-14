@@ -191,7 +191,7 @@ S.E.R.A/
 | **Macro safety (allowlist + gate)** | ✅ WORKING | `backend/automation/macro.py`, `test_skill_safety_blocks_dangerous` |
 | **Terminal / files / browser / desktop tools** | ✅ WORKING | `backend/automation/*`, tool tests; terminal allowlist blocks shell chaining + secret paths |
 | **Vision (screenshot → MiniCPM-V)** | ✅ WIRED | `images=` passthrough; `setup.sh` now pulls `minicpm-v` |
-| **Voice STT/TTS** | ✅ WORKING | Whisper + Kokoro → macOS `say` → silence fallback chain |
+| **Voice STT/TTS** | ✅ WORKING | STT: Hex local models (`hex transcribe`, whisper-large-v3-turbo) → faster-whisper fallback. TTS: Edge Neural female → macOS Lekha → Kokoro fallback chain |
 | **3D avatar (procedural orb)** | ✅ WORKING | `frontend/src/components/avatar/*` — shader orb, no GLB model |
 | **Viseme lip-sync** | ✅ WORKING | `tts/sync` mouthCues → `avatarStore` → orb energy/glow |
 | **Emotion + gesture events** | ✅ WORKING | `emotion_update`/`gesture_hint` → avatar tints |

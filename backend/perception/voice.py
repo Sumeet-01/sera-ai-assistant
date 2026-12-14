@@ -10,9 +10,12 @@ Fix log (Phase 5D+):
 
 from __future__ import annotations
 
+import asyncio
 import io
+import json
 import os
 import platform
+import shutil
 import subprocess
 import tempfile
 import wave
@@ -75,9 +78,113 @@ def get_stt_model():
     return _stt_model
 
 
+def _audio_suffix(audio_data: bytes) -> str:
+    """Sniff container format from magic bytes (Hex needs the extension)."""
+    if audio_data[:4] == b"RIFF":
+        return ".wav"
+    if audio_data[:4] == b"OggS":
+        return ".ogg"
+    if audio_data[:3] == b"ID3" or audio_data[:2] in (b"\xff\xfb", b"\xff\xf3", b"\xff\xf2"):
+        return ".mp3"
+    if len(audio_data) > 8 and audio_data[4:8] == b"ftyp":
+        return ".m4a"
+    if audio_data[:4] == b"\x1a\x45\xdf\xa3":
+        return ".webm"
+    return ".webm"  # browser MediaRecorder default
+
+
+def _parse_hex_output(stdout: str) -> str:
+    """Extract transcript text from `hex transcribe --json` output."""
+    raw = (stdout or "").strip()
+    if not raw:
+        return ""
+    try:
+        data = json.loads(raw)
+    except (json.JSONDecodeError, ValueError):
+        return raw  # plain-text mode fallback
+    if isinstance(data, str):
+        return data.strip()
+    if isinstance(data, dict):
+        for key in ("text", "transcript", "result"):
+            val = data.get(key)
+            if isinstance(val, str) and val.strip():
+                return val.strip()
+        # Nested shapes e.g. {"data": {"text": ...}} / {"result": {"text": ...}}
+        for key in ("data", "result", "output"):
+            nested = data.get(key)
+            if isinstance(nested, dict):
+                for k2 in ("text", "transcript"):
+                    if isinstance(nested.get(k2), str) and nested[k2].strip():
+                        return nested[k2].strip()
+        # Segment-list shapes e.g. {"segments": [{"text": "..."}, ...]}
+        for key in ("segments", "chunks", "utterances"):
+            segs = data.get(key)
+            if isinstance(segs, list) and segs:
+                parts = []
+                for seg in segs:
+                    if isinstance(seg, dict):
+                        t = seg.get("text") or seg.get("transcript") or ""
+                    else:
+                        t = str(seg)
+                    if t.strip():
+                        parts.append(t.strip())
+                if parts:
+                    return " ".join(parts)
+        raise RuntimeError(f"Unrecognized hex transcribe JSON shape: {list(data)[:6]}")
+    return raw
+
+
+def _transcribe_with_hex(audio_data: bytes, language: str) -> str:
+    """Transcribe via the Hex app's local models (`hex transcribe` CLI).
+
+    Works with the Hex app stopped; needs a model installed
+    (`hex model install whisper_large_v3_turbo`). Raises on any failure
+    so the caller can fall back to faster-whisper.
+    """
+    exe = shutil.which("hex")
+    if not exe:
+        raise RuntimeError("hex CLI not found on PATH")
+    suffix = _audio_suffix(audio_data)
+    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as f:
+        f.write(audio_data)
+        path = f.name
+    try:
+        proc = subprocess.run(
+            [exe, "transcribe", "--json", "--language", language or "hi", path],
+            capture_output=True, text=True, timeout=120,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(f"hex transcribe failed ({proc.returncode}): {(proc.stderr or '')[:200]}")
+        text = _parse_hex_output(proc.stdout)
+        if not text:
+            raise RuntimeError("hex transcribe returned empty text")
+        return text
+    finally:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+
+
 async def transcribe_audio(audio_data: bytes, language: str = "hi") -> dict:
-    """Transcribe audio bytes using faster-whisper (Hindi/Hinglish-first;
-    language=None would auto-detect, but Hinglish is the only input mode)."""
+    """Transcribe audio bytes (Hindi/Hinglish-first).
+
+    Engine order per STT_ENGINE: Hex local models (`hex transcribe`)
+    first, faster-whisper fallback. Set STT_ENGINE=whisper to skip Hex.
+    """
+    engine = (getattr(settings, "stt_engine", "hex") or "hex").lower()
+    if engine == "hex":
+        try:
+            text = await asyncio.to_thread(_transcribe_with_hex, audio_data, language or "hi")
+            return {
+                "text": text.strip(),
+                "language": language or "hi",
+                "status": "ok",
+                "engine": "hex",
+            }
+        except Exception as e:
+            logger.warning("Hex STT unavailable ({}), falling back to faster-whisper", e)
+
     try:
         model    = get_stt_model()
         audio_io = io.BytesIO(audio_data)
@@ -88,6 +195,7 @@ async def transcribe_audio(audio_data: bytes, language: str = "hi") -> dict:
             "language": info.language,
             "language_probability": info.language_probability,
             "status": "ok",
+            "engine": "faster-whisper",
         }
     except Exception as e:
         logger.error("STT Error: {}", e)

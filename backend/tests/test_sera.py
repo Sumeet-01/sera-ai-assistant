@@ -483,6 +483,65 @@ def test_edge_failure_blocks_circuit_and_falls_back(monkeypatch):
     assert blocked == [60]
 
 
+# ── Hex STT engine (preferred, faster-whisper fallback) ─────────────────────
+
+def test_hex_stt_preferred(monkeypatch):
+    import asyncio
+    from backend.perception import voice as v
+
+    monkeypatch.setattr(v.settings, "stt_engine", "hex", raising=False)
+    monkeypatch.setattr(v, "_transcribe_with_hex", lambda data, lang: "नमस्ते दुनिया")
+    monkeypatch.setattr(v, "get_stt_model",
+                        lambda: (_ for _ in ()).throw(AssertionError("whisper must not run")))
+    out = asyncio.run(v.transcribe_audio(b"fake-audio", "hi"))
+    assert out["status"] == "ok"
+    assert out["text"] == "नमस्ते दुनिया"
+    assert out["engine"] == "hex"
+
+
+def test_hex_stt_fallback_to_whisper(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    from backend.perception import voice as v
+
+    monkeypatch.setattr(v.settings, "stt_engine", "hex", raising=False)
+
+    def boom(data, lang):
+        raise RuntimeError("hex unavailable")
+
+    monkeypatch.setattr(v, "_transcribe_with_hex", boom)
+
+    class FakeWhisper:
+        def transcribe(self, audio_io, beam_size=5, language=None):
+            return ([SimpleNamespace(text=" fallback hi ")],
+                    SimpleNamespace(language="hi", language_probability=0.99))
+
+    monkeypatch.setattr(v, "get_stt_model", lambda: FakeWhisper())
+    out = asyncio.run(v.transcribe_audio(b"fake-audio", "hi"))
+    assert out["status"] == "ok"
+    assert out["text"] == "fallback hi"
+    assert out["engine"] == "faster-whisper"
+
+
+def test_hex_output_parsing(monkeypatch):
+    import json
+    import subprocess as _sp
+    from backend.perception import voice as v
+
+    monkeypatch.setattr(v.shutil, "which", lambda name: "/opt/homebrew/bin/hex")
+
+    def fake_run(args, **kw):
+        assert args[1] == "transcribe" and "--json" in args
+        return _sp.CompletedProcess(args, 0, stdout=json.dumps({"text": " हेलो दुनिया "}), stderr="")
+
+    monkeypatch.setattr(v.subprocess, "run", fake_run)
+    assert v._transcribe_with_hex(b"RIFFxxxx", "hi") == "हेलो दुनिया"
+    # Plain-text stdout also accepted.
+    monkeypatch.setattr(v.subprocess, "run",
+                        lambda args, **kw: _sp.CompletedProcess(args, 0, stdout="plain text", stderr=""))
+    assert v._transcribe_with_hex(b"RIFFxxxx", "hi") == "plain text"
+
+
 def test_memory_facts_routes_respond():
     """REST memory routes are served by the unified Postgres layer
     (empty-but-well-formed when Postgres is unavailable)."""

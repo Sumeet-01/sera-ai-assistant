@@ -70,6 +70,10 @@ class Settings(BaseSettings):
 
     # ── Voice Stack ──────────────────────────────────────────────────────────
     whisper_model: str = "small"  # tiny mangles Hindi/Hinglish; small is the minimum good tier
+    # STT engine: "hex" = Hex app's local models via `hex transcribe`
+    # CLI (brew install --cask anomalyco/tap/hex) with automatic
+    # faster-whisper fallback; "whisper" = faster-whisper only.
+    stt_engine: str = "hex"
     # TTS engine: "auto" = Edge Neural (natural female) with local
     # fallback (macOS Lekha -> Kokoro); "edge" = Edge only then local;
     # "local" = skip Edge entirely (fully offline).
