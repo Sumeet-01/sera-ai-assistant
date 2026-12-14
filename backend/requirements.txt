@@ -34,11 +34,14 @@ duckduckgo-search>=6.0.0
 playwright>=1.47.0
 pyautogui>=0.9.54
 
-# ── Voice Stack (Local) ────────────────────────────────────────────────────
+# ── Voice Stack ────────────────────────────────────────────────────────────
 faster-whisper>=1.0.3
 kokoro-onnx>=0.3.3
 soundfile>=0.12.1
 webrtcvad>=2.0.10
+# Natural neural TTS (Donna's female Hindi voice) with local fallback.
+# Set TTS_ENGINE=local to run fully offline.
+edge-tts>=7.0.0
 
 # ── Cloud Enhancements (OPTIONAL) ──────────────────────────────────────────
 # anthropic>=0.34.0     # Claude API (optional cloud LLM)

@@ -70,6 +70,10 @@ class Settings(BaseSettings):
 
     # ── Voice Stack ──────────────────────────────────────────────────────────
     whisper_model: str = "small"  # tiny mangles Hindi/Hinglish; small is the minimum good tier
+    # TTS engine: "auto" = Edge Neural (natural female) with local
+    # fallback (macOS Lekha -> Kokoro); "edge" = Edge only then local;
+    # "local" = skip Edge entirely (fully offline).
+    tts_engine: str = "auto"
     whisper_device: str = "cpu"
     tts_voice: str = "af_bella"
     tts_speed: float = 1.0

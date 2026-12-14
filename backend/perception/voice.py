@@ -23,6 +23,7 @@ import soundfile as sf
 from loguru import logger
 
 from backend.core.config import settings
+from backend.perception.edge_tts import block_edge, edge_is_blocked, generate_edge_speech
 
 # ── Model state ──────────────────────────────────────────────────────────────
 _stt_model = None
@@ -183,11 +184,11 @@ async def generate_speech(
     Generate WAV speech bytes from text. Never raises.
 
     Engine priority:
-      Hindi on macOS: built-in Lekha (hi_IN) voice first — benchmarked
-        2026-12-14 against Kokoro hf_alpha/hf_beta (garbled Hindi) and
-        Edge Neural (best quality but 1–15s network latency): Lekha was
-        near-perfectly intelligible at ~0.5s per sentence.
-      Otherwise: Kokoro ONNX → macOS say → silence.
+      Edge Neural female voices first (hi-IN-SwaraNeural for Donna —
+      benchmarked most natural; macOS Lekha is intelligible but robotic,
+      Kokoro Hindi garbled) with a first-byte watchdog + 60s circuit
+      breaker, then local fallbacks: macOS Lekha (Hindi) → Kokoro ONNX
+      → macOS say → silence. TTS_ENGINE=local disables Edge (offline).
     Identical phrases are served from an in-memory cache.
     """
     if not text.strip():
@@ -208,7 +209,23 @@ async def generate_speech(
 async def _generate_speech_uncached(
     text: str, voice: str, speed: float, lang: str,
 ) -> bytes:
-    # 0. macOS Lekha for Hindi (best local Hindi pronunciation + fast).
+    # 0. Edge Neural (natural female voices) with watchdog + circuit
+    # breaker. Donna is female: hi-IN-SwaraNeural. On timeout/failure
+    # we block Edge for 60s and fall through to local voices, so a
+    # reply stays mostly in one voice instead of flip-flopping.
+    engine = (getattr(settings, "tts_engine", "auto") or "auto").lower()
+    if engine in ("auto", "edge") and not edge_is_blocked():
+        try:
+            wav = await generate_edge_speech(text, lang=("hi" if lang.startswith("hi") else "en"))
+            if not _wav_is_silence(wav):
+                logger.debug("Edge Neural TTS: {} chars → {} bytes WAV", len(text), len(wav))
+                return wav
+            raise RuntimeError("Edge TTS returned silence")
+        except Exception as e:
+            logger.warning("Edge TTS unavailable ({}), blocking 60s, using local voice", e)
+            block_edge(60)
+
+    # 1. macOS Lekha for Hindi (best local Hindi pronunciation + fast).
     if lang.startswith("hi") and platform.system() == "Darwin":
         try:
             wav = _macos_say_fallback(text, lang="hi")
@@ -219,7 +236,7 @@ async def _generate_speech_uncached(
         except Exception as e:
             logger.warning("macOS Lekha TTS failed ({}), trying Kokoro", e)
 
-    # 1. Try Kokoro (requested lang; English voices fall back to en-us.
+    # 2. Try Kokoro (requested lang; English voices fall back to en-us.
     #     Hindi NEVER falls back to en-us — that causes English-accented Hindi.)
     attempt_langs = [lang]
     if lang.startswith("en") and lang != "en-us":
@@ -235,7 +252,7 @@ async def _generate_speech_uncached(
         except Exception as e:
             logger.warning("Kokoro TTS [{}|{}] failed ({}), trying fallback", voice, attempt_lang, e)
 
-    # 2. macOS say fallback (language-matched voice)
+    # 3. macOS say fallback (language-matched voice)
     try:
         wav = _macos_say_fallback(text, lang=lang)
         logger.info("macOS say TTS: {} bytes WAV", len(wav))
@@ -243,5 +260,5 @@ async def _generate_speech_uncached(
     except Exception as e:
         logger.error("Both TTS engines failed: {}", e)
 
-    # 3. Silence (pipeline still works, avatar just won't move mouth)
+    # 4. Silence (pipeline still works, avatar just won't move mouth)
     return _silence_wav(2.0)

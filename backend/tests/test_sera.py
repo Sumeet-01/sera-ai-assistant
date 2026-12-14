@@ -386,10 +386,20 @@ def _fake_tone_wav() -> bytes:
     return buf.getvalue()
 
 
+def _edge_down(monkeypatch, v):
+    async def _raise(text, lang="hi", **kw):
+        raise RuntimeError("edge unavailable (stubbed)")
+    monkeypatch.setattr(v, "generate_edge_speech", _raise)
+    monkeypatch.setattr(v, "edge_is_blocked", lambda: False)
+    monkeypatch.setattr(v, "block_edge", lambda seconds=60: None)
+    monkeypatch.setattr(v.settings, "tts_engine", "auto", raising=False)
+
+
 def test_hindi_tts_prefers_macos_lekha_and_caches(monkeypatch):
     import asyncio
     from backend.perception import voice as v
 
+    _edge_down(monkeypatch, v)
     fake = _fake_tone_wav()
     calls = []
     monkeypatch.setattr(v, "_macos_say_fallback",
@@ -411,6 +421,7 @@ def test_hindi_tts_falls_back_to_kokoro_when_lekha_silent(monkeypatch):
     import numpy as np
     from backend.perception import voice as v
 
+    _edge_down(monkeypatch, v)
     monkeypatch.setattr(v, "_macos_say_fallback",
                         lambda text, lang="en-us": v._silence_wav(0.5))
     monkeypatch.setattr(v.platform, "system", lambda: "Darwin")
@@ -423,6 +434,53 @@ def test_hindi_tts_falls_back_to_kokoro_when_lekha_silent(monkeypatch):
     v._phrase_cache.clear()
     out = asyncio.run(v.generate_speech("धन्यवाद", voice="hf_beta", lang="hi"))
     assert not v._wav_is_silence(out)
+
+
+def test_edge_neural_preferred_for_hindi(monkeypatch):
+    """Donna's voice: Edge Neural female (Swara) is tried first."""
+    import asyncio
+    from backend.perception import voice as v
+
+    fake = _fake_tone_wav()
+    calls = []
+
+    async def fake_edge(text, lang="hi", **kw):
+        calls.append((text, lang))
+        return fake
+
+    monkeypatch.setattr(v, "generate_edge_speech", fake_edge)
+    monkeypatch.setattr(v, "edge_is_blocked", lambda: False)
+    monkeypatch.setattr(v.settings, "tts_engine", "auto", raising=False)
+    monkeypatch.setattr(v, "_macos_say_fallback",
+                        lambda text, lang="en-us": (_ for _ in ()).throw(AssertionError("Lekha must not run")))
+    v._phrase_cache.clear()
+
+    out = asyncio.run(v.generate_speech("नमस्ते सुमीत", voice="hf_beta", lang="hi"))
+    assert out == fake
+    assert calls == [("नमस्ते सुमीत", "hi")]
+
+
+def test_edge_failure_blocks_circuit_and_falls_back(monkeypatch):
+    import asyncio
+    from backend.perception import voice as v
+
+    fake = _fake_tone_wav()
+    blocked: list[float] = []
+
+    async def raising_edge(text, lang="hi", **kw):
+        raise RuntimeError("edge down")
+
+    monkeypatch.setattr(v, "generate_edge_speech", raising_edge)
+    monkeypatch.setattr(v, "edge_is_blocked", lambda: False)
+    monkeypatch.setattr(v, "block_edge", lambda seconds=60: blocked.append(seconds))
+    monkeypatch.setattr(v.settings, "tts_engine", "auto", raising=False)
+    monkeypatch.setattr(v, "_macos_say_fallback", lambda text, lang="en-us": fake)
+    monkeypatch.setattr(v.platform, "system", lambda: "Darwin")
+    v._phrase_cache.clear()
+
+    out = asyncio.run(v.generate_speech("धन्यवाद", voice="hf_beta", lang="hi"))
+    assert out == fake
+    assert blocked == [60]
 
 
 def test_memory_facts_routes_respond():
