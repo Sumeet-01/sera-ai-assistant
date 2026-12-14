@@ -50,6 +50,42 @@ def detect_prompt_injection(text: str) -> bool:
 
 # ── Input Sanitization ────────────────────────────────────────────────────────
 
+# ── Profanity filter (output safety net) ─────────────────────────────────────
+# Donna must NEVER speak/show abusive words, even if the local LLM
+# hallucinates one. Applied deterministically to every outgoing reply
+# (streaming tokens, final answers, and TTS text) — prompt instructions
+# alone are not reliable with a 7B model.
+
+_PROFANITY_WORDS = [
+    # Hindi abuse (Roman Hinglish spellings + variants)
+    "madarchod", "maderchod", "madarchoad", "motherfucker", "motherfucker",
+    "bhenchod", "behenchod", "bhenchud", "bakchod", "bakchud",
+    "chutiya", "chutiye", "chutiyapa", "chut", "gandu", "gaand", "gaandu",
+    "randi", "raand", "haramkhor", "kameena", "kamina", "hijra",
+    "lawda", "lund", "bhosdike", "bhosadike",
+    # English abuse
+    "fucker", "fucking", "fuck", "shit", "shitty", "bitch", "bastard",
+    "asshole", "dickhead", "whore",
+    # Devanagari forms
+    "मदरचोद", "चूतिया", "भेंचोद", "गांडू", "रांडी", "हरामखोर", "कमीना",
+]
+_profanity_re = re.compile(
+    r"\b(?:" + "|".join(re.escape(w) for w in _PROFANITY_WORDS) + r")\b",
+    re.IGNORECASE,
+)
+
+
+def contains_profanity(text: str) -> bool:
+    return bool(text and _profanity_re.search(text))
+
+
+def remove_profanity(text: str) -> str:
+    """Replace abusive words with *** (deterministic output guard)."""
+    if not text:
+        return text
+    return _profanity_re.sub("***", text)
+
+
 def sanitize_input(text: str, max_length: int = 10000) -> str:
     """Sanitize user input: trim, limit length, escape HTML."""
     if not text:

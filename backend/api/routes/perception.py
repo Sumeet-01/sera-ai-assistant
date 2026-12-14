@@ -15,6 +15,7 @@ from loguru import logger
 
 from backend.api.middleware import get_current_user
 from backend.perception.lipsync import get_viseme_payload
+from backend.utils.security import remove_profanity
 from backend.perception.voice import generate_speech, transcribe_audio
 
 router = APIRouter()
@@ -138,8 +139,9 @@ async def synchronized_text_to_speech(
         if speed > 0:
             resolved_speed = speed
 
-        # 1. Preprocess text
-        clean_text = preprocess_tts_text(raw)
+        # 1. Preprocess text (+ profanity guard: Donna never speaks abuse,
+        # even if a client sends unfiltered text)
+        clean_text = remove_profanity(preprocess_tts_text(raw))
         logger.debug(
             "TTS preprocess: {} → {} chars",
             len(raw), len(clean_text)

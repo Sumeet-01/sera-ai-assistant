@@ -196,7 +196,7 @@ async def websocket_endpoint(ws: WebSocket, user_id: str,
                         retrieve_context, run_agent, stream_response,
                     )
                     from backend.core.ollama_client import get_ollama
-                    from backend.utils.security import sanitize_input
+                    from backend.utils.security import remove_profanity, sanitize_input
 
                     ollama = get_ollama()
                     if await ollama.is_healthy():
@@ -217,10 +217,26 @@ async def websocket_endpoint(ws: WebSocket, user_id: str,
                             state.final_response = full_response
                             await persist_conversation(state)
                         else:
+                            # Stream through a profanity holdback filter:
+                            # emit only complete words older than a 24-char
+                            # tail, so an abusive word split across tokens
+                            # is still caught before display/TTS.
                             full_response = ""
+                            _pending = ""
                             async for token in stream_response(state):
-                                full_response += token
-                                await ws.send_json({"event": "token", "data": token})
+                                _pending += token
+                                while len(_pending) > 24:
+                                    _cut = _pending.rfind(" ", 0, len(_pending) - 24)
+                                    if _cut <= 0:
+                                        break
+                                    _chunk = remove_profanity(_pending[:_cut + 1])
+                                    _pending = _pending[_cut + 1:]
+                                    full_response += _chunk
+                                    await ws.send_json({"event": "token", "data": _chunk})
+                            if _pending:
+                                _chunk = remove_profanity(_pending)
+                                full_response += _chunk
+                                await ws.send_json({"event": "token", "data": _chunk})
                             state.final_response = full_response
                             await persist_conversation(state)
 

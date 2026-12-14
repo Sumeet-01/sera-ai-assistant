@@ -542,6 +542,45 @@ def test_hex_output_parsing(monkeypatch):
     assert v._transcribe_with_hex(b"RIFFxxxx", "hi") == "plain text"
 
 
+# ── Output safety: profanity guard, feminine grammar, greetings, search ────
+
+def test_profanity_filter():
+    from backend.utils.security import contains_profanity, remove_profanity
+    assert contains_profanity("Kaise madarchod hain aaj?")
+    assert contains_profanity("you motherfucker")
+    assert contains_profanity("bhenchod")
+    assert remove_profanity("Kaise madarchod hain aaj?") == "Kaise *** hain aaj?"
+    assert remove_profanity("Namaste Sumeet, aap kaise hain?") == "Namaste Sumeet, aap kaise hain?"
+    # Word boundaries: innocent substrings survive.
+    assert not contains_profanity("classroom mein padhai hoti hai")
+
+
+def test_feminine_self_grammar_and_clean_final():
+    from backend.agents.sera_agent import clean_final_response
+    out = clean_final_response("Main Google par search karta hoon aur bata sakta hoon.")
+    assert "karti hoon" in out and "sakti hoon" in out
+    out2 = clean_final_response("Namaste Sumeet, kaise madarchod ho?")
+    assert "madarchod" not in out2.lower()
+
+
+def test_greeting_fast_path():
+    from backend.agents.sera_agent import _greeting_reply
+    assert _greeting_reply("kya hal chal") is not None
+    assert "sakti hoon" in _greeting_reply("kya haal chal")
+    assert _greeting_reply("namaste donna") is not None
+    # Memory questions still go to the LLM (needs retrieved context).
+    assert _greeting_reply("namaste donna mera naam kya hai") is None
+    assert _greeting_reply("aaj mausam kaisa hai") is None
+
+
+def test_explicit_search_detection():
+    from backend.agents.sera_agent import _explicit_search_query
+    assert _explicit_search_query("Aaj mausam kaisa hai, search karke batao?") is not None
+    assert "weather" in _explicit_search_query("aaj ka mausam kaisa hai")
+    assert _explicit_search_query("tum kaun ho") is None
+    assert _explicit_search_query("mera naam kya hai") is None
+
+
 def test_memory_facts_routes_respond():
     """REST memory routes are served by the unified Postgres layer
     (empty-but-well-formed when Postgres is unavailable)."""

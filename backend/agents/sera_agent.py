@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 import uuid
 from typing import Any, AsyncIterator
@@ -19,7 +20,7 @@ from backend.core.config import settings
 from backend.core.ollama_client import get_ollama
 from backend.core.personas import get_language, get_persona
 from backend.core.safety import safety_manager, RiskLevel
-from backend.utils.security import sanitize_input
+from backend.utils.security import remove_profanity, sanitize_input
 
 
 # ── Agent State ──────────────────────────────────────────────────────────────
@@ -323,6 +324,43 @@ def _explicit_memory_command(message: str) -> tuple[str, dict] | None:
     return None
 
 
+_GREETING_RE = re.compile(
+    r"^(namaste|namaskar|pranam|hello|hi|hey|namaskar donna|namaste donna"
+    r"|kya haal.*|kya hal.*|kaisa hai.*|kaise ho.*|kaise hain.*"
+    r"|aur batao.*|sab badhiya.*|kaisa chal raha hai.*|kya chal raha hai.*)[!. ]*$",
+    re.IGNORECASE,
+)
+
+
+def _greeting_reply(message: str) -> str | None:
+    """Deterministic reply for pure greetings / haal-chaal.
+
+    Small local models routinely mangle Hinglish greetings, so answer
+    them directly (instant, no LLM) unless the message also asks
+    something else (e.g. 'mera naam kya hai' goes to the LLM+memory).
+    """
+    t = (message or "").strip()
+    if not t or len(t.split()) > 7 or "naam" in t.lower():
+        return None
+    if not _GREETING_RE.match(t):
+        return None
+    return "Namaste Sumeet! Main badhiya hoon, aap kaise hain? Aaj main aapki kya madad kar sakti hoon?"
+
+
+def _explicit_search_query(message: str) -> str | None:
+    """Deterministic web-search trigger the 7B model often misses
+    (it would otherwise just say 'main search karta hoon' and stop)."""
+    t = (message or "").lower()
+    if any(k in t for k in ("search", "dhund", "dhoond", "google par", "internet par")):
+        return message.strip()
+    if any(k in t for k in ("mausam", "weather", "baarish")) and \
+            any(k in t for k in ("aaj", "kaisa", "kaisi", "batao", "check", "kya hai")):
+        return message.strip() + " weather today"
+    if any(k in t for k in ("latest news", "aaj ki khabar", "taaza khabar", "aaj ki news")):
+        return message.strip()
+    return None
+
+
 async def _classify_needs_tools(message: str) -> bool:
     """Fast heuristic: does this message likely require a tool?"""
     text = message.lower()
@@ -408,6 +446,7 @@ async def run_agent_loop(
     seen_failures: dict[str, int] = {}
     seen_calls: set[str] = set()
     tools_used: list[str] = []
+    search_forced = False
 
     # Fast path: explicit memory commands are deterministic — do not
     # depend on the model choosing to call the tool.
@@ -432,7 +471,15 @@ async def run_agent_loop(
     for iteration in range(max_iterations):
         tool_calls = await _extract_tool_calls_with_model(state, system, conversation, model)
         if not tool_calls:
-            break
+            # The 7B model often declines to call web_search even when
+            # asked explicitly ("search karke batao") — force it once.
+            forced_query = _explicit_search_query(state.message) if not search_forced else None
+            if forced_query:
+                search_forced = True
+                tool_calls = [{"name": "web_search", "arguments": {"query": forced_query}}]
+                logger.info("Forcing deterministic web_search: {}", forced_query[:120])
+            else:
+                break
 
         # Deduplicate identical calls within this loop run.
         fresh_calls = []
@@ -500,7 +547,30 @@ def clean_final_response(text: str) -> str:
     text = re.sub(
         r"(?im)^here are the top results from my search:?\s*", "", text,
     )
+    text = remove_profanity(text)
+    text = _feminine_self_grammar(text)
     text = re.sub(r"\n{3,}", "\n\n", text).strip()
+    return text
+
+
+_FEMININE_FIXES = [
+    ("karta hoon", "karti hoon"),
+    ("sakta hoon", "sakti hoon"),
+    ("raha hoon", "rahi hoon"),
+    ("gaya hoon", "gayi hoon"),
+    ("bata sakta", "bata sakti"),
+    ("kar sakta", "kar sakti"),
+    ("de sakta", "de sakti"),
+]
+
+
+def _feminine_self_grammar(text: str) -> str:
+    """Donna is female: fix masculine first-person verb forms the
+    local model sometimes produces (e.g. 'search karta hoon')."""
+    for src, dst in _FEMININE_FIXES:
+        def _repl(m, dst=dst):
+            return dst.capitalize() if m.group(0)[:1].isupper() else dst
+        text = re.sub(r"\b" + re.escape(src) + r"\b", _repl, text, flags=re.IGNORECASE)
     return text
 
 
@@ -575,6 +645,12 @@ async def summarize_approved_tool(
 
 async def execute_with_ollama(state: SeraState) -> str:
     """Execute using local Ollama model (with agent loop for tool intents)."""
+    greeting = _greeting_reply(state.message)
+    if greeting:
+        state.metadata["model"] = settings.model_fast
+        state.metadata["provider"] = "deterministic-greeting"
+        return greeting
+
     # Fast path: pure chat goes straight to the model.
     if state.intent in ("chat",) and not await _classify_needs_tools(state.message):
         ollama = get_ollama()
@@ -600,7 +676,7 @@ async def execute_with_ollama(state: SeraState) -> str:
                     state.metadata["model"] = model
                     state.metadata["provider"] = "ollama"
                     state.metadata["latency_ms"] = int((time.time() - start_time) * 1000)
-                    return content
+                    return clean_final_response(content)
         except Exception as e:
             logger.warning("Ollama execution failed: {}", e)
 
