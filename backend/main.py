@@ -196,6 +196,7 @@ async def websocket_endpoint(ws: WebSocket, user_id: str,
                         retrieve_context, run_agent, stream_response,
                     )
                     from backend.core.ollama_client import get_ollama
+                    from backend.perception.hinglish import devanagari_to_roman
                     from backend.utils.security import remove_profanity, sanitize_input
 
                     ollama = get_ollama()
@@ -229,12 +230,12 @@ async def websocket_endpoint(ws: WebSocket, user_id: str,
                                     _cut = _pending.rfind(" ", 0, len(_pending) - 24)
                                     if _cut <= 0:
                                         break
-                                    _chunk = remove_profanity(_pending[:_cut + 1])
+                                    _chunk = remove_profanity(devanagari_to_roman(_pending[:_cut + 1]))
                                     _pending = _pending[_cut + 1:]
                                     full_response += _chunk
                                     await ws.send_json({"event": "token", "data": _chunk})
                             if _pending:
-                                _chunk = remove_profanity(_pending)
+                                _chunk = remove_profanity(devanagari_to_roman(_pending))
                                 full_response += _chunk
                                 await ws.send_json({"event": "token", "data": _chunk})
                             state.final_response = full_response

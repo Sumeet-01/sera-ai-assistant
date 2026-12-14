@@ -106,7 +106,7 @@ _WORDS: dict[str, str] = {
     "computer": "कंप्यूटर", "phone": "फ़ोन", "mobile": "मोबाइल", "internet": "इंटरनेट",
     "email": "ईमेल", "file": "फ़ाइल", "files": "फ़ाइलें", "photo": "फ़ोटो",
     "photos": "फ़ोटो", "video": "वीडियो", "music": "म्यूज़िक", "office": "ऑफ़िस",
-    "meeting": "मीटिंग", "call": "कॉल", "kaal": "कॉल", "message": "मैसेज",
+    "meeting": "मीटिंग", "call": "कॉल", "kaal": "कॉल", "message": "मैसेज", "remind": "रिमाइंड", "reminder": "रिमाइंडर",
     "messages": "मैसेज़", "notification": "नोटिफ़िकेशन", "update": "अपडेट",
     "system": "सिस्टम", "setting": "सेटिंग", "settings": "सेटिंग्स",
     "password": "पासवर्ड", "account": "अकाउंट", "login": "लॉगिन",
@@ -325,3 +325,119 @@ def hinglish_to_devanagari(text: str) -> str:
         else:
             out.append(tok)  # spaces, punctuation, Devanagari: unchanged
     return "".join(out)
+
+
+# ── Reverse: Devanagari -> Roman (written replies must never be Devanagari) ─
+
+_DEVA_TO_ROMAN_WORDS: dict[str, str] = {}
+for _roman, _deva in _WORDS.items():
+    _DEVA_TO_ROMAN_WORDS.setdefault(_deva, _roman)
+
+_DEVA_VOWELS = {
+    "अ": "a", "आ": "aa", "इ": "i", "ई": "ee", "उ": "u", "ऊ": "oo",
+    "ऋ": "ri", "ए": "e", "ऐ": "ai", "ओ": "o", "औ": "au",
+}
+_DEVA_SIGNS = {
+    "ा": "aa", "ि": "i", "ी": "ee", "ु": "u", "ू": "oo",
+    "ृ": "ri", "े": "e", "ै": "ai", "ो": "o", "ौ": "au",
+}
+_DEVA_CONSONANTS = {
+    "क": "k", "ख": "kh", "ग": "g", "घ": "gh", "ङ": "ng",
+    "च": "ch", "छ": "chh", "ज": "j", "झ": "jh", "ञ": "ny",
+    "ट": "t", "ठ": "th", "ड": "d", "ढ": "dh", "ण": "n",
+    "त": "t", "थ": "th", "द": "d", "ध": "dh", "न": "n",
+    "प": "p", "फ": "f", "ब": "b", "भ": "bh", "म": "m",
+    "य": "y", "र": "r", "ल": "l", "व": "v",
+    "श": "sh", "ष": "sh", "स": "s", "ह": "h",
+    "ड़": "r", "ढ़": "rh",
+}
+_DEVA_NUKTA = {"फ़": "f", "ज़": "z", "क़": "q", "ड\u093c": "r", "ढ\u093c": "rh"}
+_HALANT_CH = "्"
+_NUKTA_CH = "\u093c"
+_NASALS = {"ं", "ँ"}
+
+
+def _deva_word_to_roman(word: str) -> str:
+    if word in _DEVA_TO_ROMAN_WORDS:
+        return _DEVA_TO_ROMAN_WORDS[word]
+    out: list[str] = []
+    i, n = 0, len(word)
+    while i < n:
+        ch = word[i]
+        # consonant+nukta combos
+        if i + 1 < n and word[i + 1] == _NUKTA_CH and (ch + _NUKTA_CH) in _DEVA_NUKTA:
+            base = _DEVA_NUKTA[ch + _NUKTA_CH]
+            i += 2
+        elif ch in _DEVA_CONSONANTS:
+            base = _DEVA_CONSONANTS[ch]
+            i += 1
+        elif ch in _DEVA_VOWELS:
+            out.append(_DEVA_VOWELS[ch])
+            i += 1
+            continue
+        elif ch in _NASALS:
+            out.append("n")
+            i += 1
+            continue
+        elif ch in _DEVA_SIGNS:  # stray sign (shouldn't happen); emit its sound
+            out.append(_DEVA_SIGNS[ch])
+            i += 1
+            continue
+        else:
+            out.append(ch)
+            i += 1
+            continue
+
+        # A consonant, now with lookahead for its vowel/inherent handling.
+        out.append(base)
+        if i >= n:
+            break  # word-final inherent 'a' is silent in Hinglish spelling
+        nxt = word[i]
+        if nxt == _HALANT_CH:
+            i += 1  # cluster: no vowel after this consonant
+        elif nxt in _DEVA_SIGNS:
+            # Word-final long-ee is usually written "i" in Hinglish (doongi, kabhi)
+            if nxt == "ी" and i + 1 == n:
+                out.append("i")
+            else:
+                out.append(_DEVA_SIGNS[nxt])
+            i += 1
+            if i < n and word[i] in _NASALS:
+                out.append("n")
+                i += 1
+        elif nxt in _NASALS:
+            out.append("n")
+            i += 1
+        elif nxt in _DEVA_CONSONANTS or nxt in _DEVA_NUKTA:
+            out.append("a")  # inherent schwa between consonants
+        # else: next is independent vowel/start of next syllable token —
+        # inherent 'a' is also implied between syllables within a word.
+        elif nxt in _DEVA_VOWELS:
+            out.append("a")
+    return "".join(out)
+
+
+_DEVANAGARI_RUN = re.compile(r"[\u0900-\u097F]+")
+
+
+def devanagari_to_roman(text: str) -> str:
+    """Convert any Devanagari in written text to Roman Hinglish.
+
+    Donna's written replies must always be Roman script (owner rule);
+    the model occasionally emits Devanagari (e.g. copying a Hindi
+    transcript), so outgoing text is normalized deterministically.
+    TTS still transliterates Roman -> Devanagari separately for speech.
+    """
+    if not text or not re.search(r"[\u0900-\u097F]", text):
+        return text
+
+    def _repl(m: re.Match) -> str:
+        word = m.group(0)
+        # Trailing dandas become periods (and don't block the word-final rule).
+        suffix = ""
+        while word and word[-1] in ("।", "॥"):
+            suffix = "." + suffix
+            word = word[:-1]
+        return _deva_word_to_roman(word) + suffix if word else suffix
+
+    return _DEVANAGARI_RUN.sub(_repl, text)

@@ -638,6 +638,29 @@ def test_factory_selects_gemini_when_key_set(monkeypatch):
     assert type(client).__name__ == "GeminiClient"
 
 
+def test_roman_script_rule_prompt_and_enforcement():
+    """Owner rule: Hindi words always in Romanized English script,
+    never Devanagari — in the prompt AND enforced deterministically."""
+    import re
+
+    from backend.agents.sera_agent import clean_final_response
+    from backend.core.personas import LANGUAGES, PERSONAS
+    from backend.perception.hinglish import devanagari_to_roman
+
+    assert "Romanized English script" in PERSONAS["donna"]["style"]
+    assert "never in Devanagari" in PERSONAS["donna"]["style"]
+    assert "Romanized English script" in LANGUAGES["hinglish"]["instruction"]
+
+    assert devanagari_to_roman("मेरा नाम सुमीत है") == "mera naam sumeet hai"
+    assert devanagari_to_roman("ठीक है, मैं रिमाइंड कर दूंगी") == \
+        "theek hai, main remind kar doongi"
+    assert devanagari_to_roman("already roman text") == "already roman text"
+
+    cleaned = clean_final_response("ठीक है सुमीत, मैं रिमाइंड कर दूंगी।")
+    assert not re.search(r"[\u0900-\u097F]", cleaned)
+    assert cleaned.startswith("theek hai sumeet")
+
+
 def test_memory_facts_routes_respond():
     """REST memory routes are served by the unified Postgres layer
     (empty-but-well-formed when Postgres is unavailable)."""

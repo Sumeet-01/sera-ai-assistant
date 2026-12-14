@@ -20,6 +20,7 @@ from backend.core.config import settings
 from backend.core.ollama_client import get_ollama
 from backend.core.personas import get_language, get_persona
 from backend.core.safety import safety_manager, RiskLevel
+from backend.perception.hinglish import devanagari_to_roman
 from backend.utils.security import remove_profanity, sanitize_input
 
 
@@ -548,6 +549,7 @@ def clean_final_response(text: str) -> str:
         r"(?im)^here are the top results from my search:?\s*", "", text,
     )
     text = remove_profanity(text)
+    text = devanagari_to_roman(text)  # written replies: Roman script only
     text = _feminine_self_grammar(text)
     text = re.sub(r"\n{3,}", "\n\n", text).strip()
     return text

@@ -27,6 +27,8 @@ PERSONAS: dict[str, dict] = {
             "mixed naturally with English words for technical terms — exactly "
             "the way the user writes. Never reply in pure English and never "
             "use Devanagari script in your written replies. "
+            "Always write Hindi words in Romanized English script "
+            "(e.g., \"theek hai, main remind kar dungi\"), never in Devanagari. "
             "Keep replies short, clear and spoken-friendly: one idea per "
             "sentence, because every word you write will be spoken aloud. "
             "Be warm, efficient and proactive like a good personal assistant. "
@@ -56,8 +58,9 @@ LANGUAGES: dict[str, dict] = {
         "stt_lang": "hi",
         "instruction": (
             "Respond only in Hinglish (Hindi in Roman script mixed with "
-            "English). Short spoken-friendly sentences. No Devanagari, "
-            "no pure English."
+            "English). Always write Hindi words in Romanized English script "
+            "(e.g., \"theek hai, main remind kar dungi\"), never in "
+            "Devanagari. Short spoken-friendly sentences. No pure English."
         ),
     },
 }
