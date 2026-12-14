@@ -23,14 +23,14 @@ router = APIRouter()
 # ── STT ───────────────────────────────────────────────────────────────────────
 
 @router.post("/stt")
-async def speech_to_text(file: UploadFile = File(...), language: str = Form("en"),
+async def speech_to_text(file: UploadFile = File(...), language: str = Form("hi"),
                          user: dict = Depends(get_current_user)):
     """Transcribe uploaded audio file using local faster-whisper STT."""
     if not (file.content_type or "").startswith("audio/"):
         raise HTTPException(status_code=400, detail="File must be an audio file")
 
     audio_bytes = await file.read()
-    result = await transcribe_audio(audio_bytes, language=language or "en")
+    result = await transcribe_audio(audio_bytes, language=language or "hi")
 
     if result.get("status") == "error":
         raise HTTPException(status_code=500, detail=result.get("error"))
@@ -112,7 +112,7 @@ async def synchronized_text_to_speech(
     text: str = Form(...),
     voice: str = Form(""),
     speed: float = Form(0.0),
-    language: str = Form("english"),
+    language: str = Form("hinglish"),
     persona: str = Form("donna"),
     user: dict = Depends(get_current_user),
 ):
@@ -145,9 +145,17 @@ async def synchronized_text_to_speech(
             len(raw), len(clean_text)
         )
 
-        # 2. Kokoro synthesis
+        # 2. Kokoro synthesis. Hinglish is displayed in Roman script
+        # but spoken from Devanagari — feeding Roman text to the Hindi
+        # voice is what made pronunciation sound broken.
+        speech_text = clean_text
+        if resolved_lang.startswith("hi"):
+            from backend.perception.hinglish import hinglish_to_devanagari
+            speech_text = hinglish_to_devanagari(clean_text)
+            logger.debug("TTS Hinglish->Devanagari: {}", speech_text[:120])
+
         wav_bytes = await generate_speech(
-            clean_text, voice=resolved_voice, speed=resolved_speed, lang=resolved_lang,
+            speech_text, voice=resolved_voice, speed=resolved_speed, lang=resolved_lang,
         )
 
         # 3. Viseme generation — write to temp file for Rhubarb
@@ -169,6 +177,7 @@ async def synchronized_text_to_speech(
             "audio": f"data:audio/wav;base64,{audio_b64}",
             "visemes": viseme_data,
             "text": clean_text,
+            "speech_text": speech_text,
             "char_count": len(clean_text),
         }
 

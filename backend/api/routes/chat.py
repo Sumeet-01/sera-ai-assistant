@@ -28,7 +28,7 @@ class ChatRequest(BaseModel):
     metadata: dict | None = None
     user_id: str | None = None  # For HTTP fallback in dev mode
     persona: str = "donna"
-    language: str = "english"
+    language: str = "hinglish"
 
 
 class ChatResponse(BaseModel):

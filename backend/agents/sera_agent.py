@@ -27,12 +27,15 @@ class SeraState:
     """Agent execution state."""
 
     def __init__(self, user_id: str, session_id: str, message: str,
-                 persona: str = "donna", language: str = "english"):
+                 persona: str = "donna", language: str = "hinglish"):
         self.user_id = user_id
         self.session_id = session_id
         self.message = message
-        self.persona = (persona or "donna").lower()
-        self.language = (language or "english").lower()
+        # Single-persona deployment: Donna + Hinglish only, regardless
+        # of what any client sends (legacy jarvis/english values are
+        # ignored — see backend/core/personas.py).
+        self.persona = "donna"
+        self.language = "hinglish"
         self.intent: str = "chat"
         self.retrieved_context: list[dict] = []
         self.plan: list[str] = []
@@ -718,7 +721,7 @@ async def run_agent(
     message: str,
     stream: bool = False,
     persona: str = "donna",
-    language: str = "english",
+    language: str = "hinglish",
 ) -> dict:
     """Main entry point for the S.E.R.A. agent."""
     # Parse and validate IDs

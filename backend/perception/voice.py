@@ -60,8 +60,9 @@ def get_stt_model():
     return _stt_model
 
 
-async def transcribe_audio(audio_data: bytes, language: str = "en") -> dict:
-    """Transcribe audio bytes using faster-whisper."""
+async def transcribe_audio(audio_data: bytes, language: str = "hi") -> dict:
+    """Transcribe audio bytes using faster-whisper (Hindi/Hinglish-first;
+    language=None would auto-detect, but Hinglish is the only input mode)."""
     try:
         model    = get_stt_model()
         audio_io = io.BytesIO(audio_data)

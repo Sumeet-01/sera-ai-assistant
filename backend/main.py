@@ -178,7 +178,7 @@ async def websocket_endpoint(ws: WebSocket, user_id: str,
                 text = data.get("text", "").strip()
                 session_id = data.get("session_id", str(uuid.uuid4()))
                 persona = data.get("persona", "donna")
-                language = data.get("language", "english")
+                language = data.get("language", "hinglish")
 
                 if not text:
                     continue
@@ -351,7 +351,7 @@ async def websocket_endpoint(ws: WebSocket, user_id: str,
                     session_id=ctx.get("session_id") or str(uuid.uuid4()),
                     message=ctx.get("message") or f"Approved action: {tool_name}",
                     persona=ctx.get("persona", "donna"),
-                    language=ctx.get("language", "english"),
+                    language=ctx.get("language", "hinglish"),
                 )
                 resume_state.intent = ctx.get("intent", "task")
                 summary = await summarize_approved_tool(

@@ -59,18 +59,10 @@ export default function ChatPage() {
   const [wsConnected, setWsConnected]     = useState(false);
   const [ollamaStatus, setOllamaStatus]   = useState<"checking" | "connected" | "disconnected">("checking");
   const [isRecording, setIsRecording]     = useState(false);
-  const [persona, setPersona]             = useState("donna");
-  const [language, setLanguage]           = useState("english");
-  const [voiceOptions, setVoiceOptions]   = useState<{ id: string; label: string; tts_voice: string }[]>([
-    { id: "jarvis", label: "JARVIS", tts_voice: "am_adam" },
-    { id: "edith", label: "EDITH", tts_voice: "af_sarah" },
-    { id: "donna", label: "DONNA", tts_voice: "af_bella" },
-  ]);
-  const [languageOptions, setLanguageOptions] = useState<{ id: string; label: string }[]>([
-    { id: "english", label: "English" },
-    { id: "hinglish", label: "Hinglish" },
-    { id: "hindi", label: "हिन्दी" },
-  ]);
+  // Fixed single persona/language (owner preference): Donna, Hinglish only.
+  // There are intentionally no persona/language switchers anymore.
+  const persona = "donna";
+  const language = "hinglish";
 
   const messagesEndRef  = useRef<HTMLDivElement>(null);
   const inputRef        = useRef<HTMLTextAreaElement>(null);
@@ -83,26 +75,9 @@ export default function ChatPage() {
   const speakQueueRef   = useRef<string[]>([]);
   const speakBusyRef    = useRef(false);
 
-  // Persona/language refs (stable inside WS callbacks).
+  // Persona/language refs (stable inside WS callbacks). Fixed values:
   const personaRef = useRef(persona);
   const languageRef = useRef(language);
-  useEffect(() => { personaRef.current = persona; }, [persona]);
-  useEffect(() => { languageRef.current = language; }, [language]);
-
-  // Load voice + language options from backend (fallbacks pre-set above).
-  useEffect(() => {
-    const load = async () => {
-      try {
-        const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
-        const res = await fetch(`${apiUrl}/api/v1/voices`, { headers: authHeaders() });
-        if (!res.ok) return;
-        const d = await res.json();
-        if (Array.isArray(d.voices) && d.voices.length > 0) setVoiceOptions(d.voices);
-        if (Array.isArray(d.languages) && d.languages.length > 0) setLanguageOptions(d.languages);
-      } catch { /* keep fallbacks */ }
-    };
-    load();
-  }, []);
 
   const { setState }    = useBehaviorStore();
   const requestInterrupt = useBehaviorStore((s) => s.requestInterrupt);
@@ -512,7 +487,7 @@ export default function ChatPage() {
           const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
           const form   = new FormData();
           form.append("file", blob, "voice.webm");
-          form.append("language", languageRef.current === "english" ? "en" : "hi");
+          form.append("language", "hi");
           const res  = await fetch(`${apiUrl}/api/v1/perception/stt`, { method: "POST", body: form, headers: authHeaders() });
           const data = await res.json();
           if (data.text?.trim()) {
@@ -640,46 +615,19 @@ export default function ChatPage() {
       <header style={{ padding: "20px 24px 14px", borderBottom: "1px solid rgba(255,255,255,0.07)", flexShrink: 0 }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
           <p style={{ fontSize: 11, fontWeight: 600, color: "rgba(255,255,255,0.4)", letterSpacing: "0.1em" }}>CONVERSATION</p>
-          {/* Voice persona switcher */}
-          <div style={{ display: "flex", gap: 6 }}>
-            {voiceOptions.map((v) => (
-              <button
-                key={v.id}
-                onClick={() => { resetSpeech(); setPersona(v.id); }}
-                title={`${v.label} voice`}
-                style={{
-                  fontSize: 10, fontWeight: 700, letterSpacing: "0.08em",
-                  padding: "5px 11px", borderRadius: 20, cursor: "pointer",
-                  border: persona === v.id ? "1px solid rgba(103,232,249,0.6)" : "1px solid rgba(255,255,255,0.12)",
-                  background: persona === v.id ? "rgba(103,232,249,0.14)" : "transparent",
-                  color: persona === v.id ? "#a5f3fc" : "rgba(255,255,255,0.45)",
-                  transition: "all 0.2s",
-                }}
-              >
-                {v.label}
-              </button>
-            ))}
-          </div>
-        </div>
-        {/* Language switcher */}
-        <div style={{ display: "flex", gap: 6, marginTop: 10 }}>
-          {languageOptions.map((l) => (
-            <button
-              key={l.id}
-              onClick={() => { resetSpeech(); setLanguage(l.id); }}
-              title={`${l.label}`}
-              style={{
-                fontSize: 10, fontWeight: 600, letterSpacing: "0.04em",
-                padding: "4px 10px", borderRadius: 20, cursor: "pointer",
-                border: language === l.id ? "1px solid rgba(74,222,128,0.6)" : "1px solid rgba(255,255,255,0.1)",
-                background: language === l.id ? "rgba(74,222,128,0.12)" : "transparent",
-                color: language === l.id ? "#bbf7d0" : "rgba(255,255,255,0.4)",
-                transition: "all 0.2s",
-              }}
-            >
-              {l.label}
-            </button>
-          ))}
+          {/* Fixed persona/language badge — Donna, Hinglish only */}
+          <span
+            title="Donna — your personal assistant, Hinglish only"
+            style={{
+              fontSize: 10, fontWeight: 700, letterSpacing: "0.08em",
+              padding: "5px 11px", borderRadius: 20,
+              border: "1px solid rgba(103,232,249,0.6)",
+              background: "rgba(103,232,249,0.14)",
+              color: "#a5f3fc",
+            }}
+          >
+            DONNA · HINGLISH
+          </span>
         </div>
         <AnimatePresence mode="wait">
           <motion.p

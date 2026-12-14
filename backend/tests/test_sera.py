@@ -337,6 +337,44 @@ def test_api_token_required_when_configured():
         settings.sera_api_token = ""
 
 
+# ── Single persona (Donna) + Hinglish only ──────────────────────────────────
+
+def test_single_persona_hinglish_only():
+    from backend.core.personas import (
+        LANGUAGES, PERSONAS, get_language, get_persona, resolve_voice,
+    )
+    assert list(PERSONAS) == ["donna"]
+    assert list(LANGUAGES) == ["hinglish"]
+    # Any legacy/other selection collapses to Donna + Hinglish.
+    assert get_persona("jarvis")["label"] == "DONNA"
+    assert get_persona("edith")["label"] == "DONNA"
+    assert get_language("english")["label"] == "Hinglish"
+    assert get_language("hindi")["label"] == "Hinglish"
+    assert resolve_voice("jarvis", "english") == ("hf_beta", "hi", 1.0)
+    assert resolve_voice(None, None) == ("hf_beta", "hi", 1.0)
+
+
+def test_hinglish_transliteration_for_tts():
+    from backend.perception.hinglish import hinglish_to_devanagari
+    assert hinglish_to_devanagari("Namaste, mera naam Sumeet hai.") == \
+        "नमस्ते, मेरा नाम सुमीत है."
+    assert hinglish_to_devanagari("Sundar rang dekho") == "सुंदर रंग देखो"
+    assert hinglish_to_devanagari("Mera number 5 hai") == "मेरा नंबर पाँच है"
+    assert hinglish_to_devanagari("Thank you so much") == "थैंक यू सो मच"
+    assert hinglish_to_devanagari("Mujhe chai chahiye") == "मुझे चाय चाहिए"
+    # Existing Devanagari passes through untouched.
+    assert hinglish_to_devanagari("नमस्ते दुनिया") == "नमस्ते दुनिया"
+
+
+def test_voices_endpoint_single_persona():
+    from fastapi.testclient import TestClient
+    from backend.main import app
+    with TestClient(app) as client:
+        d = client.get("/api/v1/voices").json()
+        assert [v["id"] for v in d["voices"]] == ["donna"]
+        assert [l["id"] for l in d["languages"]] == ["hinglish"]
+
+
 def test_memory_facts_routes_respond():
     """REST memory routes are served by the unified Postgres layer
     (empty-but-well-formed when Postgres is unavailable)."""

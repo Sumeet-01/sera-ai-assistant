@@ -69,7 +69,7 @@ class Settings(BaseSettings):
     gdrive_sync_interval_minutes: int = 30
 
     # ── Voice Stack ──────────────────────────────────────────────────────────
-    whisper_model: str = "tiny"
+    whisper_model: str = "small"  # tiny mangles Hindi/Hinglish; small is the minimum good tier
     whisper_device: str = "cpu"
     tts_voice: str = "af_bella"
     tts_speed: float = 1.0
