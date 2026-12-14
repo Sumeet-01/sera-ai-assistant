@@ -128,20 +128,24 @@ CRITICAL ARCHITECTURAL RULES:
 
     async def execute_skill(self, skill_name: str, user_id: str = "system") -> str:
         """Dynamically load and execute a compiled skill (safety-gated)."""
-        from backend.core.safety import safety_manager
+        from backend.core.safety import approval_bypass_var, safety_manager
+
+        # Reject path traversal in model-supplied skill names.
+        safe_name = os.path.basename((skill_name or "").replace("\\", "/"))
+        if not safe_name or safe_name != (skill_name or "") or ".." in safe_name:
+            return f"Invalid skill name: {skill_name}"
+        skill_name = safe_name
 
         file_path = os.path.join(self.SKILLS_DIR, f"{skill_name}.py")
         if not os.path.exists(file_path):
             return f"Skill not found: {skill_name}"
 
-        # Safety gate: skill execution always requires a check.
-        if safety_manager.requires_approval("execute_skill"):
-            approval = safety_manager.request_approval(
-                action_type="execute_skill",
-                action_detail={"skill_name": skill_name},
-                description=f"Execute generated skill: {skill_name}",
-            )
-            return f"⚠️ Executing skill '{skill_name}' requires your approval. [{approval['id'][:8]}]"
+        # Safety gate: the tool registry creates the real, resumable
+        # approval before calling us; approval_bypass_var is set when
+        # re-running after the user approved. This is defence-in-depth
+        # for direct calls.
+        if safety_manager.requires_approval("execute_skill") and not approval_bypass_var.get():
+            return f"⛔ Approval required to execute skill '{skill_name}'."
 
         try:
             with open(file_path) as f:

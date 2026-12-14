@@ -1,15 +1,18 @@
 """
 S.E.R.A. OS — Auth Routes
-Verify Supabase JWT tokens and manage user profiles.
+Token verification and user profiles, backed by local PostgreSQL.
 """
 
 from __future__ import annotations
+
+import json
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from backend.api.middleware import get_current_user
-from backend.core.database import get_database
+from backend.core.postgres import ensure_profile, get_db
+from backend.utils.security import parse_uuid
 
 router = APIRouter(tags=["auth"])
 
@@ -22,7 +25,7 @@ class ProfileUpdate(BaseModel):
 
 @router.post("/verify")
 async def verify_token(user: dict = Depends(get_current_user)):
-    """Verify JWT and return user info."""
+    """Verify the current credentials and return user info."""
     return {
         "authenticated": True,
         "user": {
@@ -35,20 +38,24 @@ async def verify_token(user: dict = Depends(get_current_user)):
 
 @router.get("/profile")
 async def get_profile(user: dict = Depends(get_current_user)):
-    """Get the current user's profile."""
-    db = get_database()
+    """Get the current user's profile (auto-created if missing)."""
+    db = await get_db()
     try:
-        result = db.table("profiles").select("*").eq("id", user["id"]).execute()
-        if result.data:
-            return {"profile": result.data[0]}
-        # Auto-create profile if it doesn't exist
-        profile = {
-            "id": user["id"],
-            "display_name": user.get("email", "").split("@")[0],
-            "preferences": {},
-        }
-        db.table("profiles").insert(profile).execute()
-        return {"profile": profile}
+        user_uuid = parse_uuid(user["id"])
+        await ensure_profile(
+            db, user_uuid,
+            user.get("email", "dev@sera.local"),
+            (user.get("email", "dev").split("@")[0] or "SERA User"),
+        )
+        row = await db.fetchrow("SELECT * FROM profiles WHERE id = $1", user_uuid)
+        if row is None:  # in-memory fallback cannot read back
+            row = {
+                "id": str(user_uuid),
+                "display_name": user.get("email", "").split("@")[0],
+                "email": user.get("email", ""),
+                "preferences": {},
+            }
+        return {"profile": row}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Profile fetch failed: {e}")
 
@@ -58,15 +65,33 @@ async def update_profile(
     update: ProfileUpdate,
     user: dict = Depends(get_current_user),
 ):
-    """Update the current user's profile."""
-    db = get_database()
-    try:
-        updates = {k: v for k, v in update.model_dump().items() if v is not None}
-        if not updates:
-            raise HTTPException(status_code=400, detail="No fields to update")
+    """Update display name / avatar / preferences."""
+    updates = {k: v for k, v in update.model_dump().items() if v is not None}
+    if not updates:
+        raise HTTPException(status_code=400, detail="No fields to update")
 
-        result = db.table("profiles").update(updates).eq("id", user["id"]).execute()
-        return {"profile": result.data[0] if result.data else updates}
+    db = await get_db()
+    try:
+        user_uuid = parse_uuid(user["id"])
+        await ensure_profile(db, user_uuid, user.get("email", "dev@sera.local"))
+        set_clauses, params = [], []
+        for field in ("display_name", "avatar_url", "preferences"):
+            if field not in updates:
+                continue
+            params.append(updates[field])
+            placeholder = f"${len(params)}"
+            if field == "preferences":
+                set_clauses.append(f"preferences = {placeholder}::jsonb")
+                params[-1] = json.dumps(updates[field])
+            else:
+                set_clauses.append(f"{field} = {placeholder}")
+        params.append(user_uuid)
+        row = await db.fetchrow(
+            f"UPDATE profiles SET {', '.join(set_clauses)} "
+            f"WHERE id = ${len(params)} RETURNING *",
+            *params,
+        )
+        return {"profile": row or updates}
     except HTTPException:
         raise
     except Exception as e:

@@ -24,13 +24,16 @@ def setup_collections():
 
     client = QdrantClient(**client_kwargs)
 
+    # 768-dim to match the runtime embedding model
+    # (nomic-embed-text, backend/core/config.py embedding_dimensions).
+    # Running this script first must not create incompatible collections.
     collections = {
         "sera_semantic": {
-            "size": 1024,  # BGE-M3 dimensions
+            "size": 768,
             "distance": Distance.COSINE,
         },
         "sera_episodic": {
-            "size": 1024,
+            "size": 768,
             "distance": Distance.COSINE,
         },
     }

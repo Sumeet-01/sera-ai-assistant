@@ -38,6 +38,7 @@ class SeraState:
         self.plan: list[str] = []
         self.tool_results: list[dict] = []
         self.requires_approval: bool = False
+        self.pending_approval: dict | None = None
         self.final_response: str = ""
         self.metadata: dict[str, Any] = {}
 
@@ -205,6 +206,40 @@ def select_model(intent: str) -> str:
     return model_map.get(intent, settings.model_reasoning)
 
 
+def _approval_context(state: SeraState) -> dict:
+    """Context stored on an approval record so execution can resume."""
+    return {
+        "user_id": state.user_id,
+        "session_id": state.session_id,
+        "persona": state.persona,
+        "language": state.language,
+        "message": state.message,
+        "intent": state.intent,
+    }
+
+
+def _approval_payload(state: SeraState, result, tool_name: str, args: dict) -> dict:
+    """Structured approval info for clients (never truncate the UUID)."""
+    payload = dict(result.approval or {})
+    payload.setdefault("id", result.approval_id)
+    payload.setdefault("action_type", tool_name)
+    payload.setdefault("risk_level", safety_manager.assess_risk(tool_name).value)
+    payload.setdefault("description", f"Execute {tool_name}: {str(args)[:200]}")
+    payload.setdefault("args", args)
+    state.pending_approval = payload
+    state.requires_approval = True
+    state.metadata["approval_required"] = payload
+    return payload
+
+
+def _approval_message(tool_name: str, args: dict) -> str:
+    return (
+        f"⚠️ I need your approval to run **{tool_name}** with "
+        f"`{str(args)[:200]}`.\n\n"
+        "Use the approval dialog to allow or deny it — approving will run it immediately."
+    )
+
+
 # ── Tool Execution (legacy shim — delegates to tool_registry) ──────────────
 
 async def execute_tool(tool_name: str, tool_input: dict, state: SeraState) -> str:
@@ -214,10 +249,11 @@ async def execute_tool(tool_name: str, tool_input: dict, state: SeraState) -> st
     envelope, then returns a human-readable string (legacy contract).
     """
     from backend.agents.tool_registry import run_tool
-    result = await run_tool(tool_name, tool_input or {}, state.user_id)
+    result = await run_tool(tool_name, tool_input or {}, state.user_id,
+                            context=_approval_context(state))
     if result.needs_approval:
-        state.requires_approval = True
-        return f"⚠️ This action requires your approval. [{(result.approval_id or '')[:8]}]"
+        _approval_payload(state, result, tool_name, tool_input or {})
+        return _approval_message(tool_name, tool_input or {})
     if result.ok:
         state.tool_results.append({"tool": tool_name, "result": str(result.data)[:500]})
         return str(result.data)
@@ -374,8 +410,12 @@ async def run_agent_loop(
     explicit = _explicit_memory_command(state.message)
     if explicit is not None:
         name, args = explicit
-        result = await run_tool(name, args, state.user_id)
+        result = await run_tool(name, args, state.user_id, context=_approval_context(state))
         tools_used.append(name)
+        if result.needs_approval:
+            _approval_payload(state, result, name, args)
+            state.metadata["tools_used"] = tools_used
+            return _approval_message(name, args)
         if result.ok:
             state.tool_results.append({"tool": name, "result": str(result.data)[:500]})
             observation = f"Tool {name} succeeded. Result: {str(result.data)[:500]}"
@@ -408,25 +448,18 @@ async def run_agent_loop(
             args = call.get("arguments", {}) or {}
             logger.info("Agent loop iter {}: tool {} {}", iteration + 1, name, str(args)[:200])
 
-            result = await run_tool(name, args, state.user_id)
+            result = await run_tool(name, args, state.user_id, context=_approval_context(state))
             tools_used.append(name)
 
             if result.needs_approval:
-                state.requires_approval = True
+                # Deterministic reply (no LLM) carrying the structured
+                # approval in metadata. The client surfaces the full
+                # UUID via the approval_required event/payload and
+                # approval resumes execution — see main.py WS approve.
+                _approval_payload(state, result, name, args)
                 state.tool_results.append({"tool": name, "status": "needs_approval"})
-                conversation.append({
-                    "role": "assistant",
-                    "content": f"I need your approval to run {name} with {str(args)[:200]}.",
-                })
                 state.metadata["tools_used"] = tools_used
-                # Return early — UI surfaces the approval, user resumes.
-                observation = (
-                    f"Tool {name} requires user approval "
-                    f"(id {(result.approval_id or '')[:8]}). "
-                    "Ask the user for approval before continuing."
-                )
-                conversation.append({"role": "user", "content": f"[Tool observation] {observation}"})
-                return await _final_answer(state, system, conversation, model)
+                return _approval_message(name, args)
 
             if result.ok:
                 state.tool_results.append({"tool": name, "result": str(result.data)[:500]})
@@ -504,6 +537,36 @@ async def _final_answer(
         "1. Is Ollama running? → `ollama serve`\n"
         f"2. Is `{model}` downloaded? → `ollama pull {model}`\n"
     )
+
+
+async def summarize_approved_tool(
+    state: SeraState, tool_name: str, ok: bool, data_or_error: Any,
+) -> str:
+    """User-facing summary after an approved tool actually executed."""
+    raw = str(data_or_error)[:2000]
+    fallback = (
+        f"Done — `{tool_name}` succeeded.\n\n{raw}" if ok
+        else f"`{tool_name}` failed: {data_or_error}"
+    )
+    try:
+        system, messages = build_prompt(state)
+        conversation = list(messages)
+        conversation.append({
+            "role": "user",
+            "content": (
+                f"[Approved tool executed] The user approved and you ran {tool_name}. "
+                f"Result: {raw}. Give the user a concise summary of the outcome."
+            ),
+        })
+        answer = await _final_answer(state, system, conversation, select_model(state.intent))
+        # If the LLM path is unavailable it returns the canned Ollama
+        # help text — prefer the factual tool result in that case.
+        if answer.startswith("⚠️ S.E.R.A. cannot process"):
+            return fallback
+        return answer
+    except Exception as e:
+        logger.debug("Approved-tool summary failed, using raw result: {}", e)
+        return fallback
 
 
 async def execute_with_ollama(state: SeraState) -> str:
@@ -682,16 +745,19 @@ async def run_agent(
         # Step 4: Persist message to database (fire and forget)
         await persist_conversation(state)
 
+        metadata = {
+            "intent": state.intent,
+            "tools_used": [t["tool"] for t in state.tool_results],
+            "context_items": len(state.retrieved_context),
+            "persona": state.persona,
+            "language": state.language,
+            **state.metadata,
+        }
+        if state.pending_approval:
+            metadata["approval_required"] = state.pending_approval
         return {
             "response": state.final_response,
-            "metadata": {
-                "intent": state.intent,
-                "tools_used": [t["tool"] for t in state.tool_results],
-                "context_items": len(state.retrieved_context),
-                "persona": state.persona,
-                "language": state.language,
-                **state.metadata,
-            },
+            "metadata": metadata,
         }
     except Exception as e:
         logger.error("Agent error: {}", e)

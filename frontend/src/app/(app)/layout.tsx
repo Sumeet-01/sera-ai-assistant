@@ -17,6 +17,7 @@ import {
   ShieldAlert,
 } from "lucide-react";
 import SeraVoicePlayer from "@/components/voice/SeraVoicePlayer";
+import { MODE_STORAGE_KEY } from "@/lib/api";
 
 const navItems = [
   { label: "Chat", href: "/chat", icon: MessageSquare },
@@ -42,6 +43,45 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (isMobile) setSidebarOpen(false);
   }, [isMobile]);
+
+  const goToChatAndFocus = () => {
+    router.push("/chat");
+    // Chat page mounts async on navigation — focus shortly after.
+    window.setTimeout(() => window.dispatchEvent(new CustomEvent("sera-focus-input")), 350);
+  };
+
+  // Safety mode is chosen on the Settings page, persisted to
+  // localStorage, and applied to the chat WebSocket by the chat page.
+  useEffect(() => {
+    const read = () => {
+      try {
+        const saved = window.localStorage.getItem(MODE_STORAGE_KEY);
+        if (saved === "supervised" || saved === "autopilot" || saved === "lockdown") {
+          setSafetyMode(saved);
+        }
+      } catch { /* ignore */ }
+    };
+    read();
+    const onChange = (e: Event) => {
+      const mode = (e as CustomEvent<{ mode?: string }>).detail?.mode;
+      if (mode) setSafetyMode(mode); else read();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        goToChatAndFocus();
+      }
+    };
+    window.addEventListener("sera-mode-changed", onChange);
+    window.addEventListener("storage", read);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("sera-mode-changed", onChange);
+      window.removeEventListener("storage", read);
+      window.removeEventListener("keydown", onKey);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const SafetyIcon = safetyMode === "supervised" ? Shield : safetyMode === "autopilot" ? ShieldCheck : ShieldAlert;
   const safetyColor = safetyMode === "supervised" ? "text-sera-success" : safetyMode === "autopilot" ? "text-sera-warning" : "text-sera-error";
@@ -77,7 +117,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
               <div className="w-6 h-6 rounded-md border border-white/20 flex items-center justify-center text-[10px] font-semibold">S</div>
               <div>
                 <h2 className="text-sm font-semibold tracking-tight">S.E.R.A.</h2>
-                <p className="text-[10px] text-sera-muted">v3.1 · Local</p>
+                <p className="text-[10px] text-sera-muted">v3.2 · Local</p>
               </div>
               {isMobile && (
                 <button className="ml-auto sera-btn-ghost p-1" onClick={() => setSidebarOpen(false)}>
@@ -90,7 +130,10 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
             <div className="px-3 py-2">
               <button
                 className="sera-btn-ghost w-full justify-start gap-2 text-xs"
-                onClick={() => router.push("/chat")}
+                onClick={() => {
+                  router.push("/chat");
+                  window.dispatchEvent(new CustomEvent("sera-new-chat"));
+                }}
               >
                 <Plus className="w-3.5 h-3.5" />
                 New Chat
@@ -145,7 +188,11 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
             </button>
           )}
           <div className="flex-1" />
-          <button className="sera-btn-ghost p-2 text-sera-muted" title="Search (⌘K)">
+          <button
+            className="sera-btn-ghost p-2 text-sera-muted"
+            title="Go to chat & focus input (⌘K)"
+            onClick={goToChatAndFocus}
+          >
             <Search className="w-4 h-4" />
           </button>
         </header>

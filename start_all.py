@@ -1,6 +1,7 @@
 import subprocess
 import sys
 import os
+import shutil
 import time
 import socket
 import urllib.request
@@ -44,9 +45,16 @@ def wait_for_http(url: str, timeout_seconds: int = 20, interval_seconds: float =
 def main():
     root_dir = os.path.dirname(os.path.abspath(__file__))
 
-    # 1. Start Docker services
+    # 1. Start Docker services (prefer the `docker compose` plugin;
+    # fall back to the legacy docker-compose binary if present)
     print("Starting Docker containers...")
-    run_command(["docker-compose", "up", "-d"])
+    if shutil.which("docker"):
+        compose_cmd = ["docker", "compose"]
+    elif shutil.which("docker-compose"):
+        compose_cmd = ["docker-compose"]
+    else:
+        sys.exit("Docker not found on PATH — install Docker Desktop or add docker-compose.")
+    run_command(compose_cmd + ["up", "-d"])
 
     # 2. Check Ollama
     print("Checking Ollama...")
@@ -81,7 +89,10 @@ def main():
             )
             sys.exit(1)
     else:
-        print("Starting backend server (uvicorn backend.main:app)...")
+        # Loopback by default (single-user local app). Override with
+        # SERA_BACKEND_HOST=0.0.0.0 only together with SERA_API_TOKEN.
+        backend_host = os.getenv("SERA_BACKEND_HOST", "127.0.0.1")
+        print(f"Starting backend server (uvicorn backend.main:app) on {backend_host}:{backend_port}...")
         run_command(
             [
                 python_exec,
@@ -89,7 +100,7 @@ def main():
                 "uvicorn",
                 "backend.main:app",
                 "--host",
-                "0.0.0.0",
+                backend_host,
                 "--port",
                 str(backend_port),
             ],

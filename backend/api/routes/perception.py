@@ -10,9 +10,10 @@ import os
 import re
 import tempfile
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from loguru import logger
 
+from backend.api.middleware import get_current_user
 from backend.perception.lipsync import get_viseme_payload
 from backend.perception.voice import generate_speech, transcribe_audio
 
@@ -22,9 +23,10 @@ router = APIRouter()
 # ── STT ───────────────────────────────────────────────────────────────────────
 
 @router.post("/stt")
-async def speech_to_text(file: UploadFile = File(...), language: str = Form("en")):
+async def speech_to_text(file: UploadFile = File(...), language: str = Form("en"),
+                         user: dict = Depends(get_current_user)):
     """Transcribe uploaded audio file using local faster-whisper STT."""
-    if not file.content_type.startswith("audio/"):
+    if not (file.content_type or "").startswith("audio/"):
         raise HTTPException(status_code=400, detail="File must be an audio file")
 
     audio_bytes = await file.read()
@@ -112,6 +114,7 @@ async def synchronized_text_to_speech(
     speed: float = Form(0.0),
     language: str = Form("english"),
     persona: str = Form("donna"),
+    user: dict = Depends(get_current_user),
 ):
     """
     Generate audio + viseme data for synchronized avatar lip-sync.

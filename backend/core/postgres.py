@@ -136,6 +136,16 @@ class MockPostgresDB:
 _db_instance: PostgresDB | MockPostgresDB | None = None
 
 
+async def ensure_profile(db, user_id, email: str = "dev@sera.local",
+                         display_name: str = "SERA User") -> None:
+    """Idempotently create the profile row FK targets point at."""
+    await db.execute(
+        "INSERT INTO profiles (id, display_name, email) VALUES ($1, $2, $3) "
+        "ON CONFLICT (id) DO NOTHING",
+        user_id, display_name, email,
+    )
+
+
 async def get_db() -> PostgresDB | MockPostgresDB:
     """Get database instance. Creates pool on first call."""
     global _db_instance

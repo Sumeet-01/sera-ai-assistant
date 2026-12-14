@@ -1,16 +1,25 @@
 """
 S.E.R.A. OS — Memory Routes
 CRUD endpoints for semantic memory facts.
+
+Persistence mirrors the agent path: facts live in local PostgreSQL
+(``memory_facts``) with a best-effort Qdrant mirror for semantic
+search. When Postgres is unavailable the in-memory fallback returns
+empty results rather than pretending data was stored elsewhere.
 """
 
 from __future__ import annotations
 
+import json
+import uuid
+
 from fastapi import APIRouter, Depends, HTTPException
+from loguru import logger
 from pydantic import BaseModel
 
 from backend.api.middleware import get_current_user
-from backend.core.database import get_database
-from backend.utils.security import sanitize_input
+from backend.core.postgres import ensure_profile, get_db
+from backend.utils.security import parse_uuid, sanitize_input
 
 router = APIRouter(tags=["memory"])
 
@@ -34,15 +43,24 @@ async def list_facts(
     limit: int = 50,
     user: dict = Depends(get_current_user),
 ):
-    """List semantic memory facts."""
-    db = get_database()
+    """List semantic memory facts for the current user."""
+    db = await get_db()
     try:
-        query = db.table("memory_facts").select("*").eq("user_id", user["id"])
         if category:
-            query = query.eq("category", category)
-        result = query.order("created_at", desc=True).limit(limit).execute()
-        return {"facts": result.data, "count": len(result.data)}
+            rows = await db.fetch(
+                "SELECT * FROM memory_facts WHERE user_id = $1 AND category = $2 "
+                "ORDER BY created_at DESC LIMIT $3",
+                parse_uuid(user["id"]), category, limit,
+            )
+        else:
+            rows = await db.fetch(
+                "SELECT * FROM memory_facts WHERE user_id = $1 "
+                "ORDER BY created_at DESC LIMIT $2",
+                parse_uuid(user["id"]), limit,
+            )
+        return {"facts": rows, "count": len(rows)}
     except Exception as e:
+        logger.debug("list_facts failed: {}", e)
         return {"facts": [], "count": 0}
 
 
@@ -51,24 +69,46 @@ async def create_fact(
     fact: MemoryFactCreate,
     user: dict = Depends(get_current_user),
 ):
-    """Create a new semantic memory fact."""
+    """Create a new semantic memory fact (+ best-effort Qdrant mirror)."""
     content = sanitize_input(fact.content)
     if not content:
         raise HTTPException(status_code=400, detail="Empty content")
 
-    db = get_database()
+    db = await get_db()
     try:
-        row = {
-            "user_id": user["id"],
+        user_uuid = parse_uuid(user["id"])
+        await ensure_profile(db, user_uuid, user.get("email", "dev@sera.local"))
+        row_data = {
+            "user_id": user_uuid,
             "category": fact.category,
             "content": content,
             "confidence": fact.confidence,
         }
         if fact.source_message_id:
-            row["source_message_id"] = fact.source_message_id
+            row_data["source_message_id"] = parse_uuid(fact.source_message_id)
+        row = await db.insert("memory_facts", row_data)
+        fact_row = row or {**row_data, "id": str(uuid.uuid4())}
 
-        result = db.table("memory_facts").insert(row).execute()
-        return {"fact": result.data[0] if result.data else row}
+        # Mirror into Qdrant under the same id for semantic search.
+        try:
+            from backend.memory.embeddings import embed_text
+            from backend.memory.semantic import upsert_semantic_fact
+
+            embedding = await embed_text(content)
+            if embedding:
+                await upsert_semantic_fact(
+                    user_id=str(user_uuid),
+                    fact_id=str(fact_row.get("id")),
+                    content=content,
+                    category=fact.category,
+                    embedding=embedding,
+                )
+        except Exception as e:
+            logger.debug("Qdrant mirror skipped: {}", e)
+
+        return {"fact": fact_row}
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to create fact: {e}")
 
@@ -78,11 +118,23 @@ async def delete_fact(
     fact_id: str,
     user: dict = Depends(get_current_user),
 ):
-    """Delete a semantic memory fact."""
-    db = get_database()
+    """Delete a semantic memory fact by id."""
+    db = await get_db()
     try:
-        db.table("memory_facts").delete().eq("id", fact_id).eq("user_id", user["id"]).execute()
-        return {"deleted": True}
+        fact_uuid = parse_uuid(fact_id)
+        result = await db.execute(
+            "DELETE FROM memory_facts WHERE id = $1 AND user_id = $2",
+            fact_uuid, parse_uuid(user["id"]),
+        )
+        # asyncpg returns e.g. "DELETE 1"; the mock fallback returns "OK".
+        deleted = result != "DELETE 0"
+        if deleted:
+            try:
+                from backend.memory.semantic import delete_semantic_fact
+                await delete_semantic_fact(str(fact_uuid))
+            except Exception as e:
+                logger.debug("Qdrant delete skipped: {}", e)
+        return {"deleted": deleted}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to delete fact: {e}")
 
@@ -92,7 +144,7 @@ async def search_memory(
     search: MemorySearch,
     user: dict = Depends(get_current_user),
 ):
-    """Semantic search over memory facts using Qdrant."""
+    """Semantic search over memory facts (Qdrant → Postgres fallback)."""
     query = sanitize_input(search.query)
     if not query:
         raise HTTPException(status_code=400, detail="Empty query")
@@ -105,18 +157,27 @@ async def search_memory(
             top_k=search.top_k,
             category=search.category,
         )
-        return {"results": results}
+        if results:
+            return {"results": results}
     except Exception as e:
-        # Fallback to simple text search
-        db = get_database()
-        try:
-            result = (
-                db.table("memory_facts")
-                .select("*")
-                .eq("user_id", user["id"])
-                .limit(search.top_k)
-                .execute()
+        logger.debug("Semantic search failed, falling back to text search: {}", e)
+
+    # Fallback: case-insensitive substring match in Postgres.
+    db = await get_db()
+    try:
+        if search.category:
+            rows = await db.fetch(
+                "SELECT * FROM memory_facts WHERE user_id = $1 AND category = $2 "
+                "AND content ILIKE $3 ORDER BY created_at DESC LIMIT $4",
+                parse_uuid(user["id"]), search.category, f"%{query}%", search.top_k,
             )
-            return {"results": result.data, "search_mode": "fallback"}
-        except Exception:
-            return {"results": [], "search_mode": "error"}
+        else:
+            rows = await db.fetch(
+                "SELECT * FROM memory_facts WHERE user_id = $1 AND content ILIKE $2 "
+                "ORDER BY created_at DESC LIMIT $3",
+                parse_uuid(user["id"]), f"%{query}%", search.top_k,
+            )
+        return {"results": rows, "search_mode": "fallback"}
+    except Exception as e:
+        logger.debug("Fallback memory search failed: {}", e)
+        return {"results": [], "search_mode": "error"}

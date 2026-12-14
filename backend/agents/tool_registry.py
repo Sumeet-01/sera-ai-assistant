@@ -17,7 +17,7 @@ from typing import Any, Awaitable, Callable
 
 from loguru import logger
 
-from backend.core.safety import safety_manager
+from backend.core.safety import approval_bypass_var, safety_manager
 
 
 @dataclass
@@ -29,6 +29,7 @@ class ToolResult:
     tool_name: str = ""
     needs_approval: bool = False
     approval_id: str | None = None
+    approval: dict | None = None
 
     def to_dict(self) -> dict:
         return {
@@ -39,6 +40,7 @@ class ToolResult:
             "tool_name": self.tool_name,
             "needs_approval": self.needs_approval,
             "approval_id": self.approval_id,
+            "approval": self.approval,
         }
 
 
@@ -347,10 +349,24 @@ def list_tools() -> list[dict]:
     ]
 
 
-async def run_tool(tool_name: str, tool_args: dict, user_id: str) -> ToolResult:
+async def run_tool(
+    tool_name: str,
+    tool_args: dict,
+    user_id: str,
+    *,
+    approval_granted: bool = False,
+    context: dict | None = None,
+) -> ToolResult:
     """
     Execute a tool with safety gating, timeout, and structured envelope.
     Never raises — failures are captured in the envelope.
+
+    ``approval_granted=True`` is only for re-executing a previously
+    consumed approval (see SafetyManager.consume_approval): it skips
+    the gate for this one call and sets the approval_bypass contextvar
+    so internal gates (terminal/macro/system_control) don't re-prompt.
+    ``context`` (user/session/persona/message) is stored on the
+    approval record so execution can resume on approval.
     """
     start = time.time()
     tool = TOOLS.get(tool_name)
@@ -363,16 +379,24 @@ async def run_tool(tool_name: str, tool_args: dict, user_id: str) -> ToolResult:
                           tool_name=tool_name, elapsed_ms=0)
 
     # Safety gate
-    if safety_manager.requires_approval(tool_name):
+    if not approval_granted and safety_manager.requires_approval(tool_name):
         approval = safety_manager.request_approval(
             action_type=tool_name,
             action_detail=tool_args,
             description=f"Execute {tool_name}: {str(tool_args)[:200]}",
+            context=context,
         )
         elapsed = int((time.time() - start) * 1000)
         return ToolResult(ok=False, error="Approval required", tool_name=tool_name,
                           elapsed_ms=elapsed, needs_approval=True,
-                          approval_id=approval["id"])
+                          approval_id=approval["id"],
+                          approval={
+                              "id": approval["id"],
+                              "action_type": approval["action_type"],
+                              "risk_level": approval["risk_level"],
+                              "description": approval["description"],
+                              "args": tool_args,
+                          })
 
     safety_manager.log_execution(
         user_id=user_id,
@@ -380,25 +404,12 @@ async def run_tool(tool_name: str, tool_args: dict, user_id: str) -> ToolResult:
         action_detail=tool_args,
     )
 
+    _bypass_token = approval_bypass_var.set(approval_granted)
     try:
         data = await asyncio.wait_for(
             tool.handler(tool_args or {}, user_id),
             timeout=tool.timeout_s,
         )
-        elapsed = int((time.time() - start) * 1000)
-        # Persist to execution_logs (best effort)
-        try:
-            import json as _json
-            from backend.core.postgres import get_db
-            db = await get_db()
-            await db.execute(
-                "INSERT INTO execution_logs (user_id, action_type, action_detail, risk_level, status) "
-                "VALUES ($1, $2, $3::jsonb, $4, $5)",
-                user_id, tool_name, _json.dumps(tool_args or {}), tool.risk, "executed",
-            )
-        except Exception as e:
-            logger.debug("execution_logs write skipped: {}", e)
-        return ToolResult(ok=True, data=data, tool_name=tool_name, elapsed_ms=elapsed)
     except asyncio.TimeoutError:
         elapsed = int((time.time() - start) * 1000)
         logger.warning("Tool '{}' timed out after {}s", tool_name, tool.timeout_s)
@@ -408,3 +419,20 @@ async def run_tool(tool_name: str, tool_args: dict, user_id: str) -> ToolResult:
         elapsed = int((time.time() - start) * 1000)
         logger.error("Tool '{}' error: {}", tool_name, e)
         return ToolResult(ok=False, error=str(e), tool_name=tool_name, elapsed_ms=elapsed)
+    finally:
+        approval_bypass_var.reset(_bypass_token)
+
+    elapsed = int((time.time() - start) * 1000)
+    # Persist to execution_logs (best effort)
+    try:
+        import json as _json
+        from backend.core.postgres import get_db
+        db = await get_db()
+        await db.execute(
+            "INSERT INTO execution_logs (user_id, action_type, action_detail, risk_level, status) "
+            "VALUES ($1, $2, $3::jsonb, $4, $5)",
+            user_id, tool_name, _json.dumps(tool_args or {}), tool.risk, "executed",
+        )
+    except Exception as e:
+        logger.debug("execution_logs write skipped: {}", e)
+    return ToolResult(ok=True, data=data, tool_name=tool_name, elapsed_ms=elapsed)

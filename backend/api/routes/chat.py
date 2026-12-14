@@ -1,22 +1,23 @@
 """
 S.E.R.A. OS — Chat Routes
-Streaming chat via WebSocket and non-streaming POST endpoint.
+Non-streaming HTTP chat + voices + session history.
+
+Streaming lives on the WebSocket in backend/main.py. Persistence is
+local PostgreSQL (the same store the agent writes via
+persist_conversation) — there is no second Supabase/Mock copy.
 """
 
 from __future__ import annotations
 
-import json
 import uuid
-from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, HTTPException
 from loguru import logger
+from pydantic import BaseModel
 
 from backend.api.middleware import get_current_user
-from backend.core.config import settings
-from backend.core.database import get_database
-from backend.utils.security import sanitize_input, detect_prompt_injection, error_response
+from backend.core.postgres import ensure_profile, get_db
+from backend.utils.security import detect_prompt_injection, parse_uuid, sanitize_input
 
 router = APIRouter(tags=["chat"])
 
@@ -36,73 +37,29 @@ class ChatResponse(BaseModel):
     metadata: dict
 
 
-# ── WebSocket Connection Manager ─────────────────────────────────────────────
-
-class ConnectionManager:
-    """Manages WebSocket connections per user."""
-
-    def __init__(self):
-        self._connections: dict[str, WebSocket] = {}
-
-    async def connect(self, user_id: str, ws: WebSocket) -> None:
-        await ws.accept()
-        self._connections[user_id] = ws
-        logger.info("WebSocket connected: user={}", user_id[:8])
-
-    def disconnect(self, user_id: str) -> None:
-        self._connections.pop(user_id, None)
-        logger.info("WebSocket disconnected: user={}", user_id[:8])
-
-    async def send(self, user_id: str, data: dict) -> None:
-        ws = self._connections.get(user_id)
-        if ws:
-            try:
-                await ws.send_json(data)
-            except Exception:
-                self.disconnect(user_id)
-
-    def get_connection(self, user_id: str) -> Optional[WebSocket]:
-        return self._connections.get(user_id)
-
-
-ws_manager = ConnectionManager()
-
-
 # ── Chat Endpoint (Non-streaming) ────────────────────────────────────────────
 
 @router.post("/chat")
 async def chat(req: ChatRequest, user: dict = Depends(get_current_user)):
-    """Non-streaming chat endpoint. Returns full response."""
-    # Use user from auth, or fallback to request user_id (for dev HTTP fallback)
+    """Non-streaming chat endpoint. Returns full response.
+
+    Persistence is handled by run_agent → persist_conversation
+    (Postgres), the same path the WebSocket uses.
+    """
     user_id = user.get("id") if user else req.user_id
     if not user_id:
         raise HTTPException(status_code=401, detail="User identity required")
     session_id = req.session_id or str(uuid.uuid4())
 
-    # Sanitize input
     message = sanitize_input(req.message)
     if not message:
         raise HTTPException(status_code=400, detail="Empty message")
 
-    # Check for prompt injection
     if detect_prompt_injection(message):
-        logger.warning("Prompt injection detected from user={}", user_id[:8])
-        # Don't block, but log it — the LLM's system prompt handles defense
+        logger.warning("Prompt injection detected from user={}", str(user_id)[:8])
+        # Log-only: the LLM system prompt is the defence layer; the
+        # safety gate still controls every tool execution.
 
-    # Save user message to database
-    db = get_database()
-    try:
-        db.table("messages").insert({
-            "session_id": session_id,
-            "user_id": user_id,
-            "role": "user",
-            "content": message,
-            "metadata": req.metadata or {},
-        }).execute()
-    except Exception as e:
-        logger.error("Failed to save user message: {}", e)
-
-    # Run through agent
     try:
         from backend.agents.sera_agent import run_agent
         result = await run_agent(
@@ -112,19 +69,6 @@ async def chat(req: ChatRequest, user: dict = Depends(get_current_user)):
             persona=req.persona,
             language=req.language,
         )
-
-        # Save assistant response
-        try:
-            db.table("messages").insert({
-                "session_id": session_id,
-                "user_id": user_id,
-                "role": "assistant",
-                "content": result["response"],
-                "metadata": result.get("metadata", {}),
-            }).execute()
-        except Exception as e:
-            logger.error("Failed to save assistant message: {}", e)
-
         return ChatResponse(
             response=result["response"],
             session_id=session_id,
@@ -132,16 +76,13 @@ async def chat(req: ChatRequest, user: dict = Depends(get_current_user)):
         )
     except Exception as e:
         logger.error("Agent error: {}", e)
-        raise HTTPException(
-            status_code=500,
-            detail=error_response("AGENT_ERROR", str(e)),
-        )
+        raise HTTPException(status_code=500, detail=f"Agent error: {e}")
 
 
 # ── Voices & Languages ─────────────────────────────────────────────────────
 
 @router.get("/voices")
-async def list_voices():
+async def list_voices(user: dict = Depends(get_current_user)):
     """List available voice personas and languages for the frontend switchers."""
     from backend.core.personas import LANGUAGES, PERSONAS
     return {
@@ -160,39 +101,38 @@ async def list_voices():
 
 @router.get("/sessions")
 async def list_sessions(user: dict = Depends(get_current_user)):
-    """List user's chat sessions."""
-    db = get_database()
+    """List user's chat sessions, most recently updated first."""
+    db = await get_db()
     try:
-        result = (
-            db.table("sessions")
-            .select("*")
-            .eq("user_id", user["id"])
-            .order("updated_at", desc=True)
-            .limit(50)
-            .execute()
+        rows = await db.fetch(
+            "SELECT * FROM sessions WHERE user_id = $1 ORDER BY updated_at DESC LIMIT 50",
+            parse_uuid(user["id"]),
         )
-        return {"sessions": result.data}
+        return {"sessions": rows}
     except Exception as e:
+        logger.debug("list_sessions failed: {}", e)
         return {"sessions": []}
 
 
 @router.post("/sessions")
 async def create_session(user: dict = Depends(get_current_user)):
     """Create a new chat session."""
-    db = get_database()
-    session_id = str(uuid.uuid4())
+    db = await get_db()
+    session_id = uuid.uuid4()
     try:
-        session = {
-            "id": session_id,
-            "user_id": user["id"],
-            "title": "New Conversation",
-            "metadata": {},
-        }
-        db.table("sessions").insert(session).execute()
-        return {"session": session}
+        user_uuid = parse_uuid(user["id"])
+        await ensure_profile(db, user_uuid, user.get("email", "dev@sera.local"))
+        row = await db.fetchrow(
+            "INSERT INTO sessions (id, user_id, title) VALUES ($1, $2, $3) RETURNING *",
+            session_id, user_uuid, "New Conversation",
+        )
+        if row is None:
+            row = {"id": str(session_id), "user_id": str(user_uuid),
+                   "title": "New Conversation", "metadata": {}}
+        return {"session": row}
     except Exception as e:
         logger.error("Failed to create session: {}", e)
-        return {"session": {"id": session_id, "title": "New Conversation"}}
+        return {"session": {"id": str(session_id), "title": "New Conversation"}}
 
 
 @router.get("/sessions/{session_id}/messages")
@@ -201,18 +141,15 @@ async def get_messages(
     limit: int = 50,
     user: dict = Depends(get_current_user),
 ):
-    """Get messages for a session."""
-    db = get_database()
+    """Get messages for a session, oldest first."""
+    db = await get_db()
     try:
-        result = (
-            db.table("messages")
-            .select("*")
-            .eq("session_id", session_id)
-            .eq("user_id", user["id"])
-            .order("created_at")
-            .limit(limit)
-            .execute()
+        rows = await db.fetch(
+            "SELECT * FROM messages WHERE session_id = $1 AND user_id = $2 "
+            "ORDER BY created_at ASC LIMIT $3",
+            parse_uuid(session_id), parse_uuid(user["id"]), limit,
         )
-        return {"messages": result.data}
+        return {"messages": rows}
     except Exception as e:
+        logger.debug("get_messages failed: {}", e)
         return {"messages": []}

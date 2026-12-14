@@ -7,9 +7,18 @@ from __future__ import annotations
 
 import re
 import html
+import uuid
 from typing import Optional
 
 from loguru import logger
+
+
+def parse_uuid(value: str) -> uuid.UUID:
+    """Safely parse a UUID string, returning a nil UUID if invalid."""
+    try:
+        return uuid.UUID(str(value))
+    except (ValueError, TypeError, AttributeError):
+        return uuid.UUID(int=0)
 
 
 # ── Prompt Injection Detection ────────────────────────────────────────────────

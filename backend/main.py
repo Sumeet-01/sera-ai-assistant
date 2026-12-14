@@ -7,11 +7,13 @@ Cloud enhancement: Anthropic (optional)
 from __future__ import annotations
 
 import json
+import secrets
 import uuid
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from loguru import logger as _loguru_logger
 
@@ -92,6 +94,33 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+# ── Rate limiting (in-memory, per client IP + path group) ───────────────────
+@app.middleware("http")
+async def rate_limit_middleware(request: Request, call_next):
+    if request.url.path.startswith("/api/"):
+        from backend.api.middleware import rate_limiter
+
+        if request.url.path.startswith("/api/v1/perception"):
+            limit_str = settings.rate_limit_perception
+            bucket = "perception"
+        elif request.url.path.startswith("/api/v1/automation"):
+            limit_str = settings.rate_limit_automation
+            bucket = "automation"
+        elif request.url.path.startswith("/api/v1/chat"):
+            limit_str = settings.rate_limit_chat
+            bucket = "chat"
+        else:
+            limit_str = settings.rate_limit_default
+            bucket = "default"
+        client_id = request.client.host if request.client else "unknown"
+        if not rate_limiter.check(client_id, bucket, limit_str):
+            return JSONResponse(
+                status_code=429,
+                content={"detail": "Rate limit exceeded — slow down and retry shortly."},
+            )
+    return await call_next(request)
+
 # ── Route Registration ───────────────────────────────────────────────────────
 
 from backend.api.routes.health import router as health_router
@@ -129,7 +158,17 @@ ws_manager = ConnectionManager()
 
 
 @app.websocket("/ws/{user_id}")
-async def websocket_endpoint(ws: WebSocket, user_id: str):
+async def websocket_endpoint(ws: WebSocket, user_id: str,
+                             token: str | None = Query(default=None)):
+    # Optional shared-token auth (SERA_API_TOKEN). Browsers can't set
+    # headers on WebSocket handshakes, so the client passes ?token=.
+    if settings.sera_api_token:
+        auth_header = ws.headers.get("authorization", "")
+        header_token = auth_header[7:] if auth_header.lower().startswith("bearer ") else ""
+        provided = token or header_token
+        if not provided or not secrets.compare_digest(provided, settings.sera_api_token):
+            await ws.close(code=4401)
+            return
     await ws_manager.connect(user_id, ws)
     try:
         while True:
@@ -171,6 +210,7 @@ async def websocket_endpoint(ws: WebSocket, user_id: str):
                         if state.intent != "chat" or await _classify_needs_tools(state.message):
                             await ws.send_json({"event": "executing", "data": "Using tools..."})
                             full_response = await execute_with_ollama(state)
+                            state.final_response = full_response
                             await persist_conversation(state)
                         else:
                             full_response = ""
@@ -180,17 +220,25 @@ async def websocket_endpoint(ws: WebSocket, user_id: str):
                             state.final_response = full_response
                             await persist_conversation(state)
 
+                        _resp_metadata = {
+                            "intent": state.intent,
+                            "provider": "ollama",
+                            "model": state.metadata.get("model", settings.model_reasoning),
+                            "tools_used": [t.get("tool", "") for t in state.tool_results],
+                            "persona": state.persona,
+                            "language": state.language,
+                        }
+                        if state.pending_approval:
+                            _resp_metadata["approval_required"] = state.pending_approval
+                            await ws.send_json({
+                                "event": "approval_required",
+                                "data": state.pending_approval,
+                            })
+
                         await ws.send_json({
                             "event": "response_done",
                             "data": full_response,
-                            "metadata": {
-                                "intent": state.intent,
-                                "provider": "ollama",
-                                "model": state.metadata.get("model", settings.model_reasoning),
-                                "tools_used": [t.get("tool", "") for t in state.tool_results],
-                                "persona": state.persona,
-                                "language": state.language,
-                            },
+                            "metadata": _resp_metadata,
                         })
 
                         # ── Phase 5C: Emotion + Phase 5D: Gesture hint ──────────────
@@ -234,6 +282,10 @@ async def websocket_endpoint(ws: WebSocket, user_id: str):
                     message=text,
                 )
 
+                _fb_approval = result.get("metadata", {}).get("approval_required")
+                if _fb_approval:
+                    await ws.send_json({"event": "approval_required", "data": _fb_approval})
+
                 await ws.send_json({
                     "event": "response_done",
                     "data": result["response"],
@@ -269,18 +321,78 @@ async def websocket_endpoint(ws: WebSocket, user_id: str):
                     logger.debug("SentiCore skipped: {}", _e)
 
             elif data.get("type") == "approve":
-                # Handle safety approval
+                # Consume the single-use approval and actually EXECUTE
+                # the stored tool call, then summarize the outcome.
                 from backend.core.safety import safety_manager
                 request_id = data.get("request_id", "")
-                ok = safety_manager.approve(request_id)
-                await ws.send_json({"event": "approved" if ok else "approval_failed", "data": request_id})
+                approval = safety_manager.consume_approval(request_id, "approved")
+                if approval is None:
+                    await ws.send_json({"event": "approval_failed", "data": request_id})
+                    continue
+
+                tool_name = approval["action_type"]
+                tool_args = approval.get("action_detail") or {}
+                ctx = approval.get("context") or {}
+
+                await ws.send_json({"event": "thinking", "data": "Approved — running..."})
+                await ws.send_json({"event": "executing", "data": f"Running {tool_name}..."})
+
+                from backend.agents.tool_registry import run_tool
+                tool_result = await run_tool(
+                    tool_name, tool_args, user_id,
+                    approval_granted=True, context=ctx,
+                )
+
+                from backend.agents.sera_agent import (
+                    SeraState, persist_conversation, summarize_approved_tool,
+                )
+                resume_state = SeraState(
+                    user_id=user_id,
+                    session_id=ctx.get("session_id") or str(uuid.uuid4()),
+                    message=ctx.get("message") or f"Approved action: {tool_name}",
+                    persona=ctx.get("persona", "donna"),
+                    language=ctx.get("language", "english"),
+                )
+                resume_state.intent = ctx.get("intent", "task")
+                summary = await summarize_approved_tool(
+                    resume_state, tool_name, tool_result.ok,
+                    tool_result.data if tool_result.ok else tool_result.error,
+                )
+                resume_state.final_response = summary
+                resume_state.tool_results.append({
+                    "tool": tool_name,
+                    "result": str(tool_result.data)[:500] if tool_result.ok else tool_result.error,
+                })
+                resume_state.metadata["approved"] = True
+                await persist_conversation(resume_state)
+
+                await ws.send_json({
+                    "event": "approval_executed",
+                    "data": {"id": request_id, "tool": tool_name, "ok": tool_result.ok},
+                })
+                await ws.send_json({
+                    "event": "response_done",
+                    "data": summary,
+                    "metadata": {
+                        "intent": resume_state.intent,
+                        "provider": "ollama",
+                        "model": resume_state.metadata.get("model", settings.model_reasoning),
+                        "tools_used": [tool_name],
+                        "persona": resume_state.persona,
+                        "language": resume_state.language,
+                        "approved": True,
+                    },
+                })
 
             elif data.get("type") == "deny":
-                # Handle safety denial
+                # Consume (discard) the pending action — it will not run.
                 from backend.core.safety import safety_manager
                 request_id = data.get("request_id", "")
-                ok = safety_manager.deny(request_id)
-                await ws.send_json({"event": "denied" if ok else "approval_failed", "data": request_id})
+                consumed = safety_manager.consume_approval(request_id, "denied")
+                await ws.send_json({
+                    "event": "denied" if consumed else "approval_failed",
+                    "data": request_id,
+                })
 
             elif data.get("type") == "set_mode":
                 from backend.core.safety import safety_manager, ExecutionMode

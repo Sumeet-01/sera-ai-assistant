@@ -5,6 +5,7 @@ Auth verification, CORS, rate limiting, and request ID injection.
 
 from __future__ import annotations
 
+import secrets
 import time
 import uuid
 from collections import defaultdict
@@ -26,16 +27,31 @@ async def get_current_user(
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(security_scheme),
 ) -> dict:
     """
-    Verify Supabase JWT and return user info.
-    Falls back to a dev user if Supabase is not configured.
+    Resolve the current user. Auth modes, in order:
+
+    1. ``SERA_API_TOKEN`` set → require ``Authorization: Bearer <token>``
+       (constant-time compare); identity is the single local user.
+    2. Supabase configured → verify the Supabase JWT.
+    3. Neither → local dev mode: fixed dev user, no credentials.
+       Intended for loopback-only use on the owner's machine; set
+       SERA_API_TOKEN before binding beyond 127.0.0.1.
     """
+    dev_user = {
+        "id": "00000000-0000-0000-0000-000000000001",
+        "email": "dev@sera.local",
+        "role": "authenticated",
+    }
+
+    if settings.sera_api_token:
+        if credentials is None or not secrets.compare_digest(
+            credentials.credentials, settings.sera_api_token
+        ):
+            raise HTTPException(status_code=401, detail="Missing or invalid API token")
+        return dev_user
+
     # Dev mode: if Supabase not configured, return a mock user
     if not settings.supabase_url or not settings.supabase_anon_key:
-        return {
-            "id": "00000000-0000-0000-0000-000000000001",
-            "email": "dev@sera.local",
-            "role": "authenticated",
-        }
+        return dev_user
 
     if credentials is None:
         raise HTTPException(status_code=401, detail="Missing authorization token")

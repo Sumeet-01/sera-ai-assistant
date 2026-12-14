@@ -11,18 +11,34 @@ import {
   ActivityIndicator
 } from 'react-native';
 import { useSeraSocket } from './src/hooks/useSeraSocket';
-// Requires installation of expo-av
 import { Audio } from 'expo-av';
 
-const API_URL = "http://localhost:8000";
-const WS_URL = "ws://localhost:8000/ws/mobile-user";
+// Backend base URL. Default localhost works in a simulator (shares the
+// Mac's network). On a physical phone set EXPO_PUBLIC_API_URL in
+// mobile/.env to your Mac's LAN address, e.g. http://192.168.1.42:8000
+// (see mobile/.env.example). Optional EXPO_PUBLIC_SERA_API_TOKEN is
+// sent when the backend requires SERA_API_TOKEN auth.
+const API_URL = process.env.EXPO_PUBLIC_API_URL || "http://localhost:8000";
+const API_TOKEN = process.env.EXPO_PUBLIC_SERA_API_TOKEN || "";
+// Single local user — shares memory/sessions with the web app.
+const DEV_USER_ID = "00000000-0000-0000-0000-000000000001";
+const WS_URL = API_URL.replace(/^http/, "ws") + `/ws/${DEV_USER_ID}`
+  + (API_TOKEN ? `?token=${encodeURIComponent(API_TOKEN)}` : "");
+
+function makeSessionId(): string {
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16);
+  });
+}
 
 export default function App() {
   const [inputText, setInputText] = useState("");
   const [isRecording, setIsRecording] = useState(false);
   const recordingRef = useRef<Audio.Recording | null>(null);
-  
-  const { messages, isConnected, isTyping, sendMessage } = useSeraSocket(WS_URL);
+  const sessionIdRef = useRef(makeSessionId());
+
+  const { messages, isConnected, isTyping, sendMessage } = useSeraSocket(WS_URL, sessionIdRef.current);
 
   const handleSend = () => {
     if (inputText.trim()) {
@@ -59,6 +75,7 @@ export default function App() {
             fetch(`${API_URL}/api/v1/perception/stt`, {
               method: 'POST',
               body: formData,
+              headers: API_TOKEN ? { Authorization: `Bearer ${API_TOKEN}` } : undefined,
             })
             .then(res => res.json())
             .then(data => {

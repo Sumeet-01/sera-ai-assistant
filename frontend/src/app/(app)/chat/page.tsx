@@ -4,8 +4,8 @@ import { useState, useRef, useEffect, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import ReactMarkdown from "react-markdown";
 import dynamic from "next/dynamic";
-import SeraVoicePlayer from "@/components/voice/SeraVoicePlayer";
 import { useBehaviorStore } from "@/store/behaviorStore";
+import { MODE_STORAGE_KEY, authHeaders, getApiToken, seraApi } from "@/lib/api";
 import {
   Send, Mic, Loader2, ShieldAlert, Check, X,
 } from "lucide-react";
@@ -30,6 +30,12 @@ interface Message {
     provider?: string;
     latency_ms?: number;
     intent?: string;
+    approval_required?: {
+      id: string;
+      action_type: string;
+      risk_level: string;
+      description: string;
+    };
   };
 }
 
@@ -88,7 +94,7 @@ export default function ChatPage() {
     const load = async () => {
       try {
         const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
-        const res = await fetch(`${apiUrl}/api/v1/voices`);
+        const res = await fetch(`${apiUrl}/api/v1/voices`, { headers: authHeaders() });
         if (!res.ok) return;
         const d = await res.json();
         if (Array.isArray(d.voices) && d.voices.length > 0) setVoiceOptions(d.voices);
@@ -115,7 +121,7 @@ export default function ChatPage() {
   useEffect(() => {
     const check = async () => {
       try {
-        const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"}/health`);
+        const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"}/health`, { headers: authHeaders() });
         const d = await res.json();
         setOllamaStatus(d.services?.ollama?.status === "connected" ? "connected" : "disconnected");
       } catch { setOllamaStatus("disconnected"); }
@@ -139,7 +145,7 @@ export default function ChatPage() {
       form.append("language", languageRef.current);
 
       const res = await fetch(`${apiUrl}/api/v1/perception/tts/sync`, {
-        method: "POST", body: form, signal,
+        method: "POST", body: form, signal, headers: authHeaders(),
       });
       if (!res.ok || signal.aborted) return;
       const data = await res.json();
@@ -240,14 +246,33 @@ export default function ChatPage() {
   useEffect(() => {
     const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
     const devUserId = "00000000-0000-0000-0000-000000000001";
-    const wsUrl  = apiUrl.replace("http", "ws") + `/ws/${devUserId}`;
+    const token = getApiToken();
+    const wsUrl  = apiUrl.replace("http", "ws") + `/ws/${devUserId}`
+      + (token ? `?token=${encodeURIComponent(token)}` : "");
+    let cancelled = false;
+
+    const appendAssistant = (content: string) =>
+      setMessages((p) => [...p, {
+        id: crypto.randomUUID(), role: "assistant" as const,
+        content, timestamp: Date.now(),
+      }]);
 
     const connect = () => {
+      if (cancelled) return;
       try {
         const ws = new WebSocket(wsUrl);
         wsRef.current = ws;
 
-        ws.onopen = () => setWsConnected(true);
+        ws.onopen = () => {
+          setWsConnected(true);
+          // Apply the safety mode chosen on the Settings page.
+          try {
+            const mode = window.localStorage.getItem(MODE_STORAGE_KEY);
+            if (mode === "supervised" || mode === "autopilot" || mode === "lockdown") {
+              ws.send(JSON.stringify({ type: "set_mode", mode }));
+            }
+          } catch { /* ignore */ }
+        };
 
         ws.onmessage = (event) => {
           const data = JSON.parse(event.data);
@@ -276,18 +301,35 @@ export default function ChatPage() {
             // Flush any remaining partial sentence for speech. The full text
             // was already spoken progressively — do NOT re-speak it.
             flushSpeakBuffer();
-            // Surface approval requests embedded in agent responses.
-            const approvalMatch = typeof data.data === "string"
-              ? data.data.match(/requires your approval\. \[([0-9a-f]{8})\]/i)
-              : null;
-            if (approvalMatch) {
+            // Fallback: structured approval in metadata (the dedicated
+            // approval_required event below is the primary path).
+            const approval = data.metadata?.approval_required;
+            if (approval?.id) {
               addPendingApproval({
-                id: approvalMatch[1],
-                action_type: data.metadata?.intent ?? "tool",
-                description: data.data.slice(0, 200),
-                risk_level: "high",
+                id: approval.id,
+                action_type: approval.action_type ?? "tool",
+                description: approval.description ?? String(data.data).slice(0, 200),
+                risk_level: approval.risk_level ?? "high",
               });
             }
+          } else if (data.event === "approval_required") {
+            const a = data.data ?? {};
+            if (a.id) {
+              addPendingApproval({
+                id: a.id,
+                action_type: a.action_type ?? "tool",
+                description: a.description ?? "",
+                risk_level: a.risk_level ?? "high",
+              });
+            }
+          } else if (data.event === "approval_executed") {
+            if (data.data?.id) removePendingApproval(data.data.id);
+          } else if (data.event === "denied") {
+            removePendingApproval(data.data);
+            appendAssistant("_Understood — I won't run that action._");
+          } else if (data.event === "approval_failed") {
+            removePendingApproval(data.data);
+            appendAssistant("⚠️ That approval request is no longer valid (already handled). Nothing was run.");
           } else if (data.event === "thinking") {
             setIsLoading(true);
             setState("THINKING");
@@ -316,13 +358,68 @@ export default function ChatPage() {
           }
         };
 
-        ws.onclose = () => { setWsConnected(false); setTimeout(connect, 3000); };
+        ws.onclose = () => {
+          setWsConnected(false);
+          // Do not resurrect the socket after unmount (zombie reconnect).
+          if (!cancelled) setTimeout(connect, 3000);
+        };
         ws.onerror = () => ws.close();
-      } catch { setTimeout(connect, 3000); }
+      } catch {
+        if (!cancelled) setTimeout(connect, 3000);
+      }
     };
     connect();
-    return () => { wsRef.current?.close(); };
+    return () => {
+      cancelled = true;
+      wsRef.current?.close();
+    };
   }, []);  // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ── Restore the most recent saved conversation (if any) ───────────────────
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const { sessions } = await seraApi.getSessions();
+        const latest = sessions?.[0];
+        if (!latest?.id) return;
+        const { messages: saved } = await seraApi.getMessages(latest.id);
+        if (cancelled || !saved?.length) return;
+        sessionId.current = latest.id;
+        setMessages(saved
+          .filter((m) => m.role === "user" || m.role === "assistant")
+          .map((m) => ({
+            id: crypto.randomUUID(),
+            role: m.role as "user" | "assistant",
+            content: m.content,
+            timestamp: m.created_at ? Date.parse(m.created_at) || Date.now() : Date.now(),
+            metadata: m.metadata,
+          })));
+      } catch { /* backend offline — keep the fresh session */ }
+    })();
+    return () => { cancelled = true; };
+  }, []);
+
+  // ── Shell actions: New Chat reset + Search (⌘K) focus ─────────────────────
+  useEffect(() => {
+    const onNewChat = () => {
+      resetSpeech();
+      setMessages([]);
+      setInput("");
+      setStreamingContent("");
+      setIsLoading(false);
+      setIsStreaming(false);
+      setState("IDLE");
+      sessionId.current = crypto.randomUUID();
+    };
+    const onFocus = () => inputRef.current?.focus();
+    window.addEventListener("sera-new-chat", onNewChat);
+    window.addEventListener("sera-focus-input", onFocus);
+    return () => {
+      window.removeEventListener("sera-new-chat", onNewChat);
+      window.removeEventListener("sera-focus-input", onFocus);
+    };
+  }, [resetSpeech, setState]);
 
   // ── Send text message ──────────────────────────────────────────────────────
   const devUserId = "00000000-0000-0000-0000-000000000001";
@@ -352,7 +449,7 @@ export default function ChatPage() {
         const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
         const res = await fetch(`${apiUrl}/api/v1/chat`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json", ...authHeaders() },
           body: JSON.stringify({
             message: text, session_id: sessionId.current, user_id: devUserId,
             persona: personaRef.current, language: languageRef.current,
@@ -364,6 +461,14 @@ export default function ChatPage() {
           { id: crypto.randomUUID(), role: "assistant", content: d.response || "No response", timestamp: Date.now(), metadata: d.metadata },
         ]);
         setState("IDLE");
+        if (d.metadata?.approval_required?.id) {
+          const a = d.metadata.approval_required;
+          addPendingApproval({
+            id: a.id, action_type: a.action_type ?? "tool",
+            description: a.description ?? d.response?.slice(0, 200) ?? "",
+            risk_level: a.risk_level ?? "high",
+          });
+        }
         if (d.response) triggerVoice(d.response);
       } catch (e) {
         console.error(e);
@@ -373,7 +478,7 @@ export default function ChatPage() {
         setIsLoading(false);
       }
     }
-  }, [input, isLoading, resetSpeech, setState]);
+  }, [input, isLoading, resetSpeech, setState, addPendingApproval, triggerVoice]);
 
 
 
@@ -408,7 +513,7 @@ export default function ChatPage() {
           const form   = new FormData();
           form.append("file", blob, "voice.webm");
           form.append("language", languageRef.current === "english" ? "en" : "hi");
-          const res  = await fetch(`${apiUrl}/api/v1/perception/stt`, { method: "POST", body: form });
+          const res  = await fetch(`${apiUrl}/api/v1/perception/stt`, { method: "POST", body: form, headers: authHeaders() });
           const data = await res.json();
           if (data.text?.trim()) {
             setInput(data.text.trim());
@@ -447,22 +552,24 @@ export default function ChatPage() {
   };
 
   // ── Approval actions ─────────────────────────────────────────────────────
+  // Never fake the outcome locally: the backend consumes the approval,
+  // executes (or discards) the stored tool call, and replies with
+  // approval_executed/denied + a real response_done summary.
   const handleApproval = useCallback((id: string, approved: boolean) => {
+    removePendingApproval(id);
     if (wsRef.current?.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({
         type: approved ? "approve" : "deny",
         request_id: id,
       }));
+      return;
     }
-    removePendingApproval(id);
     setMessages((p) => [
       ...p,
       {
         id: crypto.randomUUID(),
         role: "assistant",
-        content: approved
-          ? "_Approved — continuing._"
-          : "_Understood — I won't run that action._",
+        content: "⚠️ Chat connection is closed, so your decision was not sent and nothing was run. Reconnect and ask again.",
         timestamp: Date.now(),
       },
     ]);
@@ -484,17 +591,15 @@ export default function ChatPage() {
   };
 
   return (
-    <div style={{ display: "flex", width: "100%", height: "100%", background: "#000" }}>
-
-      {/* ── Invisible voice player ── */}
-      <SeraVoicePlayer />
+    <div className="flex h-full w-full flex-col bg-black md:flex-row">
 
       {/* ── 3D Avatar panel ── */}
-      <div style={{
-        width: "38%", minWidth: 300, position: "relative",
-        borderRight: "1px solid rgba(255,255,255,0.07)",
-        background: "radial-gradient(ellipse 90% 70% at 50% 40%, rgba(8,47,73,0.5), #000 75%)",
-      }}>
+      <div
+        className="relative h-[34%] w-full shrink-0 border-b border-white/10 md:h-auto md:w-[38%] md:min-w-[300px] md:border-b-0 md:border-r"
+        style={{
+          background: "radial-gradient(ellipse 90% 70% at 50% 40%, rgba(8,47,73,0.5), #000 75%)",
+        }}
+      >
         <AvatarScene />
         {/* State label overlay */}
         <div style={{ position: "absolute", top: 18, left: 0, right: 0, textAlign: "center", pointerEvents: "none" }}>
@@ -530,7 +635,7 @@ export default function ChatPage() {
       </div>
 
       {/* ── Conversation panel ── */}
-      <div style={{ display: "flex", flexDirection: "column", flex: 1, minWidth: 0 }}>
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
 
       <header style={{ padding: "20px 24px 14px", borderBottom: "1px solid rgba(255,255,255,0.07)", flexShrink: 0 }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>

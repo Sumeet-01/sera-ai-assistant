@@ -55,6 +55,14 @@ export default function LandingPage() {
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M13 7l5 5m0 0l-5 5m5-5H6" />
             </svg>
           </motion.button>
+          <motion.button
+            className="text-sm px-8 py-3 rounded-full border border-white/15 text-sera-text-secondary"
+            onClick={() => router.push("/login")}
+            whileHover={{ scale: 1.02 }}
+            whileTap={{ scale: 0.98 }}
+          >
+            Access / API Token
+          </motion.button>
         </div>
 
         {/* Capability pills */}

@@ -1,8 +1,11 @@
 # S.E.R.A. OS — Synthetic Executive & Responsive Assistant
 ### Version 3.2.0 — Local-First Agent Edition
 
-> **Verified status (Sept 2026):** every feature below was tested against the
-> running system. `backend/tests/` (16 tests) passes. See "Known Limitations".
+> **Verified status (Dec 2026):** `backend/tests/` (22 tests) passes against
+> the real Docker stack (Postgres/Redis/Qdrant). The frontend production
+> build (`next build`), TypeScript checks, and an end-to-end WebSocket
+> approval test (chat → approval dialog → approved terminal execution)
+> were also verified. See "Known Limitations".
 
 ---
 
@@ -59,19 +62,24 @@ S.E.R.A/
 │   └── skills/                    # GENERATED MACROS (.py files)
 ├── frontend/                      # USER INTERFACE (WEB)
 │   ├── src/app/                   # Next.js Pages
-│   │   ├── chat/                  # Main 3D Chat Interface
-│   │   ├── automation/            # Workflow Dashboard
-│   │   └── memory/                # Knowledge Explorer
+│   │   ├── (app)/chat/            # Main 3D Chat Interface
+│   │   ├── (app)/automation/      # Automation Hub (task records)
+│   │   ├── (app)/memory/          # Memory Explorer (facts/episodic)
+│   │   ├── (app)/settings/        # Safety mode + backend status
+│   │   └── (auth)/login/          # Access page (optional API token)
 │   ├── src/components/            # REACT COMPONENTS
-│   │   ├── avatar/                # 3D Avatar (React Three Fiber)
+│   │   ├── avatar/                # 3D Orb Avatar (React Three Fiber)
 │   │   └── voice/                 # Audio & Sync logic
-│   └── public/models/             # 3D Assets (GLB/GLTF)
+│   ├── src/lib/api.ts             # REST client + optional token auth
+│   └── src/store/                 # Zustand behavior/avatar stores
 ├── mobile/                        # REMOTE CONTROL (MOBILE)
 │   ├── src/hooks/                 # useSeraSocket logic
+│   ├── .env.example               # EXPO_PUBLIC_API_URL (LAN) for devices
 │   └── App.tsx                    # Mobile UI entry
-└── infrastructure/                # DEPLOYMENT & CONTAINERS
-    ├── docker-compose.yml         # Dev Environment
-    └── qdrant/                    # Vector DB Schema
+├── docker-compose.yml             # Postgres + Redis + Qdrant (repo root)
+└── infrastructure/                # SCHEMAS & SCRIPTS
+    ├── supabase/migrations/       # 001_local.sql (used by compose)
+    └── qdrant/collections.py      # Qdrant init (768-dim, matches runtime)
 ```
 
 ---
@@ -168,46 +176,54 @@ S.E.R.A/
 
 ---
 
-## 4. Verified Capabilities (tested Sept 2026)
+## 4. Verified Capabilities (tested Dec 2026)
 
 | Feature | Status | Evidence |
 | :--- | :--- | :--- |
-| **Chat (streaming WS + HTTP)** | ✅ WORKING | `backend/main.py` WS `/ws/{user_id}`, `frontend/.../chat/page.tsx`, Playwright E2E |
+| **Chat (streaming WS + HTTP)** | ✅ WORKING | `backend/main.py` WS `/ws/{user_id}`, `frontend/.../chat/page.tsx` |
 | **Agent loop (decide → tool → observe → verify)** | ✅ WORKING | `backend/agents/sera_agent.py` `run_agent_loop`, WS `executing` event, `tools_used` metadata |
-| **Tool registry (16 tools, envelopes, timeouts)** | ✅ WORKING | `backend/agents/tool_registry.py`, `backend/tests/test_sera.py` |
-| **Web search** | ✅ WORKING | Tavily → DuckDuckGo fallback, verified "capital of Japan" via WS |
-| **Semantic memory (Ollama embed → Qdrant)** | ✅ WORKING | `backend/memory/embeddings.py` + `semantic.py`, recall verified |
-| **Episodic memory (Postgres)** | ✅ WORKING | `persist_conversation`, save/retrieve verified |
-| **Working memory (Redis)** | ✅ WORKING | `backend/memory/working.py`, health check connected |
-| **Safety gating + approval modal** | ✅ WORKING | `backend/core/safety.py`, chat approval modal, WS approve/deny |
+| **Tool registry (17 tools, envelopes, timeouts)** | ✅ WORKING | `backend/agents/tool_registry.py`, `backend/tests/test_sera.py` (22 tests) |
+| **Web search** | ✅ WORKING | Tavily → DuckDuckGo fallback |
+| **Semantic memory (Ollama embed → Qdrant)** | ✅ WORKING | `backend/memory/embeddings.py` + `semantic.py`; REST create→search→delete verified live |
+| **Episodic memory (Postgres)** | ✅ WORKING | `persist_conversation`; sessions/messages REST + chat restore on reload |
+| **Working memory (Redis)** | ⚠️ CODE ONLY | `backend/memory/working.py` exists but is not wired into the agent loop |
+| **Safety gating + approval modal** | ✅ WORKING | Dedicated WS `approval_required` event (full UUID) → approve consumes it and **executes the stored tool**, verified end-to-end with a terminal command |
 | **Macro safety (allowlist + gate)** | ✅ WORKING | `backend/automation/macro.py`, `test_skill_safety_blocks_dangerous` |
-| **Terminal / files / browser / desktop tools** | ✅ WORKING | `backend/automation/*`, tool tests |
-| **Vision (screenshot → MiniCPM-V)** | ✅ WIRED | `images=` passthrough fixed; needs `minicpm-v` pulled (present) |
+| **Terminal / files / browser / desktop tools** | ✅ WORKING | `backend/automation/*`, tool tests; terminal allowlist blocks shell chaining + secret paths |
+| **Vision (screenshot → MiniCPM-V)** | ✅ WIRED | `images=` passthrough; `setup.sh` now pulls `minicpm-v` |
 | **Voice STT/TTS** | ✅ WORKING | Whisper + Kokoro → macOS `say` → silence fallback chain |
-| **3D avatar (procedural orb)** | ✅ WORKING | `frontend/src/components/avatar/*`, breathing/blink/gaze/rings/particles |
-| **Viseme lip-sync** | ✅ WORKING | `tts/sync` mouthCues → `avatarStore` timeline → mouth ring |
-| **Emotion + gesture events** | ✅ WORKING | `emotion_update`/`gesture_hint` → avatar poses |
-| **Memory lifecycle (save/update/delete)** | ✅ WORKING | `test_memory_lifecycle_postgres` |
-| **Mobile app** | ⚠️ UNVERIFIED | Exists; `expo-av` dep + LAN URL fixes not applied |
+| **3D avatar (procedural orb)** | ✅ WORKING | `frontend/src/components/avatar/*` — shader orb, no GLB model |
+| **Viseme lip-sync** | ✅ WORKING | `tts/sync` mouthCues → `avatarStore` → orb energy/glow |
+| **Emotion + gesture events** | ✅ WORKING | `emotion_update`/`gesture_hint` → avatar tints |
+| **Memory lifecycle (save/update/delete)** | ✅ WORKING | `test_memory_lifecycle_postgres` + Memory Explorer UI wired to REST |
+| **Auth** | ⚠️ DEV MODE | No accounts (single local user). Optional `SERA_API_TOKEN` requires Bearer/`?token=` on REST/WS; unset = loopback dev mode |
+| **Mobile app** | ⚠️ SIMULATOR OK | Bundles/exports cleanly (expo-av + babel-preset-expo fixed); physical device needs `EXPO_PUBLIC_API_URL` LAN address (see `mobile/.env.example`) |
+| **Automation Hub UI** | ⚠️ RECORDS ONLY | Task CRUD wired to Postgres; no background scheduler executes tasks yet |
 
 ## 5. Known Limitations
 
 - **No GLB avatar model**: the 3D avatar is a high-quality procedural construct
   (core + shell + rings + eyes + viseme mouth + particles), not a humanoid mesh.
   Drop a `.glb` into `frontend/public/models/` to extend it.
-- **Approval resume is manual**: after approving a gated tool in the modal,
-  re-send or say "continue" — the loop does not auto-resume mid-turn.
+- **Approvals are single-use**: approving in the dialog executes the stored
+  tool call once and returns the result in chat. Denying discards it.
+- **No accounts**: default mode has no authentication (single local user,
+  loopback bind). Set `SERA_API_TOKEN` before exposing the backend on a LAN.
 - **HF embedding fallback is heavy**: primary path is Ollama `nomic-embed-text`
   (768-dim). The sentence-transformers fallback downloads ~420MB on first use.
 - **Ollama must be running**: `ollama serve` + `ollama pull qwen2.5:7b gemma:2b
   deepseek-coder:6.7b phi3:mini nomic-embed-text minicpm-v`.
 - **Docker must be running**: Postgres + Redis + Qdrant via `docker compose up -d`.
-- **Mobile app unverified**: not built/tested in this pass.
+- **Mobile app**: bundles and exports (iOS verified via `expo export`), but
+  a physical phone still needs `EXPO_PUBLIC_API_URL` set to the Mac's LAN IP
+  and the backend bound beyond loopback (with `SERA_API_TOKEN`).
+- **Automation scheduler**: tasks are stored/approved/cancelled, but no
+  background engine executes them on a schedule yet.
 - **Wake-word / OS overlay / proactivity**: future work, not implemented.
 
 ---
 
-## 5. Technical Stack & Hardware Requirements
+## 6. Technical Stack & Hardware Requirements
 
 **Target Machine**: MacBook Air M5 (16GB Unified Memory / 1TB SSD)
 - **GPU**: Utilizes Apple Silicon Metal for Three.js and MLX/MPS for Ollama.
@@ -221,7 +237,7 @@ S.E.R.A/
 
 ---
 
-## 6. Roadmap & Future Evolution
+## 7. Roadmap & Future Evolution
 
 ### Phase 6: Multi-Monitor & OS Overlay
 - Implementation of a transparent OS-level overlay for the avatar.

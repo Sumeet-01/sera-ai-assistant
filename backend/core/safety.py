@@ -5,13 +5,27 @@ Permission management, execution approval, rollback checkpoints, and risk assess
 
 from __future__ import annotations
 
+import contextvars
 import json
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Optional
 
 from loguru import logger
+
+
+# Set for the duration of a handler call that runs *because* the user
+# approved that exact action (see tool_registry.run_tool). Internal
+# gates (terminal, macro, system_control) check this instead of
+# re-prompting for an approval that was already granted.
+approval_bypass_var: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "sera_approval_bypass", default=False
+)
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
 
 
 class ExecutionMode(str, Enum):
@@ -106,8 +120,14 @@ class SafetyManager:
         action_type: str,
         action_detail: dict[str, Any],
         description: str,
+        context: dict[str, Any] | None = None,
     ) -> dict:
-        """Create an approval request for a pending action."""
+        """Create an approval request for a pending action.
+
+        ``context`` carries what is needed to resume after approval
+        (user_id, session_id, persona, language, original message).
+        Approvals are single-use: see consume_approval().
+        """
         request_id = str(uuid.uuid4())
         risk = self.assess_risk(action_type)
 
@@ -118,7 +138,8 @@ class SafetyManager:
             "description": description,
             "risk_level": risk.value,
             "status": "pending",
-            "created_at": datetime.utcnow().isoformat(),
+            "context": context or {},
+            "created_at": _now_iso(),
         }
         self._pending_approvals[request_id] = approval
         logger.info("Approval requested: {} [{}] — {}", action_type, risk.value, description[:100])
@@ -128,7 +149,7 @@ class SafetyManager:
         """Approve a pending action."""
         if request_id in self._pending_approvals:
             self._pending_approvals[request_id]["status"] = "approved"
-            self._pending_approvals[request_id]["approved_at"] = datetime.utcnow().isoformat()
+            self._pending_approvals[request_id]["approved_at"] = _now_iso()
             logger.info("Action approved: {}", request_id)
             return True
         return False
@@ -141,6 +162,29 @@ class SafetyManager:
             return True
         return False
 
+    def get_approval(self, request_id: str) -> dict | None:
+        """Return a pending approval by full UUID, or None."""
+        approval = self._pending_approvals.get(request_id)
+        if approval and approval["status"] == "pending":
+            return approval
+        return None
+
+    def consume_approval(self, request_id: str, decision: str) -> dict | None:
+        """Atomically consume a pending approval (single-use).
+
+        Removes the entry and returns it so the caller can execute the
+        stored action (on "approved") or discard it (on "denied").
+        Returns None if the id is unknown or was already consumed.
+        """
+        approval = self._pending_approvals.pop(request_id, None)
+        if approval is None or approval["status"] != "pending":
+            return None
+        approval["status"] = decision
+        if decision == "approved":
+            approval["approved_at"] = _now_iso()
+        logger.info("Approval {}: {} ({})", decision, request_id, approval["action_type"])
+        return approval
+
     def create_checkpoint(self, action_type: str, rollback_data: dict) -> str:
         """Create a rollback checkpoint before a destructive action."""
         checkpoint_id = str(uuid.uuid4())
@@ -148,7 +192,7 @@ class SafetyManager:
             "id": checkpoint_id,
             "action_type": action_type,
             "rollback_data": rollback_data,
-            "created_at": datetime.utcnow().isoformat(),
+            "created_at": _now_iso(),
         }
         logger.debug("Checkpoint created: {} for {}", checkpoint_id[:8], action_type)
         return checkpoint_id
@@ -171,7 +215,7 @@ class SafetyManager:
             "risk_level": risk_level or self.assess_risk(action_type).value,
             "status": status,
             "checkpoint_id": checkpoint_id,
-            "created_at": datetime.utcnow().isoformat(),
+            "created_at": _now_iso(),
         }
         self._execution_log.append(entry)
 

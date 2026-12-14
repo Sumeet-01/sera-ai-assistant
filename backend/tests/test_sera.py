@@ -260,3 +260,94 @@ async def test_chat_validation():
     with TestClient(app) as client:
         r = client.post("/api/v1/chat", json={"message": "", "session_id": str(uuid.uuid4())})
         assert r.status_code in (400, 401, 422)
+
+
+# ── Approval resume (audit fix) ─────────────────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_approval_resume_executes_tool():
+    """Gated tool → full-UUID approval → consume → forced run executes."""
+    from backend.agents.tool_registry import run_tool
+    safety_manager.set_mode(ExecutionMode.SUPERVISED)
+    try:
+        gated = await run_tool("terminal_command", {"command": "echo approved-ok"},
+                               "00000000-0000-0000-0000-000000000001")
+        assert gated.needs_approval is True
+        assert gated.approval_id and len(gated.approval_id) == 36  # full UUID, not truncated
+        assert gated.approval["id"] == gated.approval_id
+        assert safety_manager.get_approval(gated.approval_id) is not None
+
+        consumed = safety_manager.consume_approval(gated.approval_id, "approved")
+        assert consumed is not None
+        assert consumed["action_type"] == "terminal_command"
+        # Single-use: the same id cannot be consumed twice.
+        assert safety_manager.consume_approval(gated.approval_id, "approved") is None
+
+        ran = await run_tool("terminal_command", consumed["action_detail"],
+                             "00000000-0000-0000-0000-000000000001",
+                             approval_granted=True)
+        assert ran.ok is True
+        assert "approved-ok" in str(ran.data)
+    finally:
+        safety_manager.set_mode(ExecutionMode.SUPERVISED)
+
+
+@pytest.mark.asyncio
+async def test_approval_deny_discards_pending():
+    from backend.agents.tool_registry import run_tool
+    safety_manager.set_mode(ExecutionMode.SUPERVISED)
+    gated = await run_tool("terminal_command", {"command": "echo nope"},
+                           "00000000-0000-0000-0000-000000000001")
+    assert gated.needs_approval is True
+    consumed = safety_manager.consume_approval(gated.approval_id, "denied")
+    assert consumed is not None
+    assert safety_manager.get_approval(gated.approval_id) is None
+    assert safety_manager.consume_approval(gated.approval_id, "approved") is None
+
+
+def test_terminal_safety_metachars_and_secrets():
+    from backend.automation.terminal import is_command_safe
+    assert is_command_safe("ls -la") is True
+    assert is_command_safe("ls; echo pwned") is False       # chained command
+    assert is_command_safe("ls | head") is False           # pipe
+    assert is_command_safe("cat ~/.env") is False          # secret file
+    assert is_command_safe("env") is False                 # would leak keys
+    assert is_command_safe("echo $(whoami)") is False      # substitution
+
+
+# ── Optional API token auth ─────────────────────────────────────────────────
+
+def test_api_token_required_when_configured():
+    from fastapi.testclient import TestClient
+    from backend.core.config import settings
+    from backend.main import app
+
+    settings.sera_api_token = "test-token-123"
+    try:
+        with TestClient(app, raise_server_exceptions=False) as client:
+            assert client.get("/api/v1/voices").status_code == 401
+            assert client.get(
+                "/api/v1/voices", headers={"Authorization": "Bearer wrong"}
+            ).status_code == 401
+            assert client.get(
+                "/api/v1/voices", headers={"Authorization": "Bearer test-token-123"}
+            ).status_code == 200
+            assert client.get("/api/v1/memory/facts").status_code == 401
+    finally:
+        settings.sera_api_token = ""
+
+
+def test_memory_facts_routes_respond():
+    """REST memory routes are served by the unified Postgres layer
+    (empty-but-well-formed when Postgres is unavailable)."""
+    from fastapi.testclient import TestClient
+    from backend.main import app
+    with TestClient(app) as client:
+        r = client.get("/api/v1/memory/facts")
+        assert r.status_code == 200
+        assert "facts" in r.json() and "count" in r.json()
+        r = client.post("/api/v1/memory/facts", json={"category": "fact", "content": ""})
+        assert r.status_code == 400
+        r = client.post("/api/v1/memory/search", json={"query": "anything"})
+        assert r.status_code == 200
+        assert "results" in r.json()

@@ -18,15 +18,15 @@ class Settings(BaseSettings):
 
     # ── Application ──────────────────────────────────────────────────────────
     app_name: str = "S.E.R.A. OS"
-    app_version: str = "3.1.0"
+    app_version: str = "3.2.0"
     debug: bool = False
     log_level: str = "info"
 
     # ── Server ───────────────────────────────────────────────────────────────
-    host: str = "0.0.0.0"
+    host: str = "127.0.0.1"
     port: int = 8000
     frontend_url: str = "http://localhost:3000"
-    allowed_origins: str = "http://localhost:3000,http://localhost:3001,http://localhost:5173,https://*.vercel.app"
+    allowed_origins: str = "http://localhost:3000,http://localhost:3001,http://localhost:3002,http://localhost:3003,http://localhost:3004,http://localhost:3005,http://localhost:5173"
 
     # ── Ollama (LOCAL-FIRST — PRIMARY RUNTIME) ───────────────────────────────
     ollama_base_url: str = "http://localhost:11434"
@@ -78,6 +78,14 @@ class Settings(BaseSettings):
     # ── Safety ───────────────────────────────────────────────────────────────
     execution_mode: str = "supervised"  # supervised | autopilot | lockdown
     require_approval_high_risk: bool = True
+
+    # ── Optional API token ───────────────────────────────────────────────────
+    # Empty (default) = local dev mode: no authentication, intended for
+    # loopback-only use on the owner's machine. Set SERA_API_TOKEN to
+    # require `Authorization: Bearer <token>` on REST calls and
+    # `?token=<token>` on the WebSocket — recommended before binding
+    # the backend beyond 127.0.0.1.
+    sera_api_token: str = ""
 
     # ── Embedding ────────────────────────────────────────────────────────────
     embedding_dimensions: int = 768  # nomic-embed-text / all-mpnet-base-v2 dimension
@@ -134,6 +142,8 @@ class Settings(BaseSettings):
             "supabase": {"required": False, "configured": self.has_cloud_db, "note": "Optional cloud override"},
             "tavily": {"required": False, "configured": bool(self.tavily_api_key), "fallback": "DuckDuckGo"},
             "gdrive": {"required": False, "configured": self.gdrive_sync_enabled},
+            "api_token": {"required": False, "configured": bool(self.sera_api_token),
+                          "note": "unset = local dev mode (no auth, loopback only)"},
         }
 
     def print_service_status(self) -> None:

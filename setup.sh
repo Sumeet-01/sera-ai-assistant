@@ -68,6 +68,7 @@ models=(
     "gemma:2b"             # Fast tasks (~1.4GB)
     "phi3:mini"            # Memory/summarization (~2.3GB)
     "nomic-embed-text"     # Local embeddings (~274MB)
+    "minicpm-v"            # Vision / screen analysis (~5.5GB)
 )
 
 for model in "${models[@]}"; do
