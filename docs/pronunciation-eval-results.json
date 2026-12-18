@@ -1,0 +1,634 @@
+{
+  "A-legacy-elevenlabs": {
+    "en_hit": 13,
+    "en_total": 22,
+    "hi_hit": 13,
+    "hi_total": 14,
+    "abusive": 0,
+    "cases": [
+      {
+        "text": "Sumeet, tumhara code galat hai, debug karo aur error fix karo.",
+        "transcript_roman": "sumeet tumhara 14 galat hai ye book karo aur error fix karo",
+        "en_hit": [
+          "error",
+          "fix"
+        ],
+        "en_total": 4,
+        "hi_hit": [
+          "tumhar",
+          "galat",
+          "karo"
+        ],
+        "hi_total": 3,
+        "abusive": false,
+        "ms": 3527
+      },
+      {
+        "text": "API ka authentication token expire ho gaya hai.",
+        "transcript_roman": "api ka authentication token expire ho gaya hai",
+        "en_hit": [
+          "api",
+          "authentication",
+          "token",
+          "expire"
+        ],
+        "en_total": 4,
+        "hi_hit": [
+          "ho gaya"
+        ],
+        "hi_total": 1,
+        "abusive": false,
+        "ms": 1840
+      },
+      {
+        "text": "Backend deployment successful ho gaya hai.",
+        "transcript_roman": "backend deployment successful ho gaya hai",
+        "en_hit": [
+          "backend",
+          "deployment",
+          "successful"
+        ],
+        "en_total": 3,
+        "hi_hit": [
+          "ho gaya"
+        ],
+        "hi_total": 1,
+        "abusive": false,
+        "ms": 2556
+      },
+      {
+        "text": "Maine machine learning model ki accuracy verify kar li hai.",
+        "transcript_roman": "mainne masheen larning m dal ki ekyooresi vereefaaee kar li hai",
+        "en_hit": [],
+        "en_total": 5,
+        "hi_hit": [
+          "kar li"
+        ],
+        "hi_total": 2,
+        "abusive": false,
+        "ms": 2356
+      },
+      {
+        "text": "Tumhari meeting kal saade das baje hai, database optimize karna chahiye.",
+        "transcript_roman": "tumhari meeting kal saa e 10 baje hai detaabes ptimaai karna chahiye",
+        "en_hit": [
+          "meeting"
+        ],
+        "en_total": 3,
+        "hi_hit": [
+          "tumhar",
+          "kal",
+          "chahiye"
+        ],
+        "hi_total": 3,
+        "abusive": false,
+        "ms": 2048
+      },
+      {
+        "text": "Mujhe lagta hai tumhe pehle system architecture check karna chahiye.",
+        "transcript_roman": "mujhe lagta hai tumhe pehle system architecture check karna chahiye",
+        "en_hit": [
+          "system",
+          "architecture",
+          "check"
+        ],
+        "en_total": 3,
+        "hi_hit": [
+          "mujhe",
+          "lagta",
+          "pehle",
+          "chahiye"
+        ],
+        "hi_total": 4,
+        "abusive": false,
+        "ms": 1953
+      }
+    ]
+  },
+  "B-rawroman-elevenlabs": {
+    "en_hit": 13,
+    "en_total": 22,
+    "hi_hit": 12,
+    "hi_total": 14,
+    "abusive": 0,
+    "cases": [
+      {
+        "text": "Sumeet, tumhara code galat hai, debug karo aur error fix karo.",
+        "transcript_roman": "sumeet tumhara code galat hai debug karo aur error fix karo",
+        "en_hit": [
+          "code",
+          "debug",
+          "error",
+          "fix"
+        ],
+        "en_total": 4,
+        "hi_hit": [
+          "tumhar",
+          "galat",
+          "karo"
+        ],
+        "hi_total": 3,
+        "abusive": false,
+        "ms": 2140
+      },
+      {
+        "text": "API ka authentication token expire ho gaya hai.",
+        "transcript_roman": "api ka authentication token expire ho gaya hai",
+        "en_hit": [
+          "api",
+          "authentication",
+          "token",
+          "expire"
+        ],
+        "en_total": 4,
+        "hi_hit": [
+          "ho gaya"
+        ],
+        "hi_total": 1,
+        "abusive": false,
+        "ms": 1857
+      },
+      {
+        "text": "Backend deployment successful ho gaya hai.",
+        "transcript_roman": "backend deployment successful ho gaya hai",
+        "en_hit": [
+          "backend",
+          "deployment",
+          "successful"
+        ],
+        "en_total": 3,
+        "hi_hit": [
+          "ho gaya"
+        ],
+        "hi_total": 1,
+        "abusive": false,
+        "ms": 2755
+      },
+      {
+        "text": "Maine machine learning model ki accuracy verify kar li hai.",
+        "transcript_roman": "mainne masheen larning m dal ki ekyooresi vereefaaee kar li hai",
+        "en_hit": [],
+        "en_total": 5,
+        "hi_hit": [
+          "kar li"
+        ],
+        "hi_total": 2,
+        "abusive": false,
+        "ms": 1841
+      },
+      {
+        "text": "Tumhari meeting kal saade das baje hai, database optimize karna chahiye.",
+        "transcript_roman": "tumhari meeting kal 10 30 baje hai detaabes ptimaaiz karna chahiye",
+        "en_hit": [
+          "meeting"
+        ],
+        "en_total": 3,
+        "hi_hit": [
+          "tumhar",
+          "kal",
+          "chahiye"
+        ],
+        "hi_total": 3,
+        "abusive": false,
+        "ms": 2149
+      },
+      {
+        "text": "Mujhe lagta hai tumhe pehle system architecture check karna chahiye.",
+        "transcript_roman": "mujhe lagataa hai tumhe pehle system aarkitekchar chek karna chahiye",
+        "en_hit": [
+          "system"
+        ],
+        "en_total": 3,
+        "hi_hit": [
+          "mujhe",
+          "pehle",
+          "chahiye"
+        ],
+        "hi_total": 4,
+        "abusive": false,
+        "ms": 2043
+      }
+    ]
+  },
+  "C-segmented-deva": {
+    "en_hit": 17,
+    "en_total": 22,
+    "hi_hit": 11,
+    "hi_total": 14,
+    "abusive": 0,
+    "cases": [
+      {
+        "text": "Sumeet, tumhara code galat hai, debug karo aur error fix karo.",
+        "transcript_roman": "sumit tumhara code galat hai debug karo aur error fix karo",
+        "en_hit": [
+          "code",
+          "debug",
+          "error",
+          "fix"
+        ],
+        "en_total": 4,
+        "hi_hit": [
+          "tumhar",
+          "galat",
+          "karo"
+        ],
+        "hi_total": 3,
+        "abusive": false,
+        "ms": 2504
+      },
+      {
+        "text": "API ka authentication token expire ho gaya hai.",
+        "transcript_roman": "api ka authentication token expire ho gaya hai",
+        "en_hit": [
+          "api",
+          "authentication",
+          "token",
+          "expire"
+        ],
+        "en_total": 4,
+        "hi_hit": [
+          "ho gaya"
+        ],
+        "hi_total": 1,
+        "abusive": false,
+        "ms": 2107
+      },
+      {
+        "text": "Backend deployment successful ho gaya hai.",
+        "transcript_roman": "back end deployment successful ho gaya hai",
+        "en_hit": [
+          "deployment",
+          "successful"
+        ],
+        "en_total": 3,
+        "hi_hit": [
+          "ho gaya"
+        ],
+        "hi_total": 1,
+        "abusive": false,
+        "ms": 2560
+      },
+      {
+        "text": "Maine machine learning model ki accuracy verify kar li hai.",
+        "transcript_roman": "main machine learning model ki accuracy verify kar lai hai",
+        "en_hit": [
+          "machine",
+          "learning",
+          "model",
+          "accuracy",
+          "verify"
+        ],
+        "en_total": 5,
+        "hi_hit": [],
+        "hi_total": 2,
+        "abusive": false,
+        "ms": 2252
+      },
+      {
+        "text": "Tumhari meeting kal saade das baje hai, database optimize karna chahiye.",
+        "transcript_roman": "tumhari meeting kal 10 30 baje hai detaabes ptimaaiz karna chahiye",
+        "en_hit": [
+          "meeting"
+        ],
+        "en_total": 3,
+        "hi_hit": [
+          "tumhar",
+          "kal",
+          "chahiye"
+        ],
+        "hi_total": 3,
+        "abusive": false,
+        "ms": 2765
+      },
+      {
+        "text": "Mujhe lagta hai tumhe pehle system architecture check karna chahiye.",
+        "transcript_roman": "mujhe lagataa hai tumhe pehle system aarkitekchar chek karna chahiye",
+        "en_hit": [
+          "system"
+        ],
+        "en_total": 3,
+        "hi_hit": [
+          "mujhe",
+          "pehle",
+          "chahiye"
+        ],
+        "hi_total": 4,
+        "abusive": false,
+        "ms": 2356
+      }
+    ]
+  },
+  "D-segmented-latin": {
+    "en_hit": 17,
+    "en_total": 22,
+    "hi_hit": 11,
+    "hi_total": 14,
+    "abusive": 0,
+    "cases": [
+      {
+        "text": "Sumeet, tumhara code galat hai, debug karo aur error fix karo.",
+        "transcript_roman": "sumeet tumhara code galat hai debug karo aur error fix karo",
+        "en_hit": [
+          "code",
+          "debug",
+          "error",
+          "fix"
+        ],
+        "en_total": 4,
+        "hi_hit": [
+          "tumhar",
+          "galat",
+          "karo"
+        ],
+        "hi_total": 3,
+        "abusive": false,
+        "ms": 2455
+      },
+      {
+        "text": "API ka authentication token expire ho gaya hai.",
+        "transcript_roman": "api ka authentication token expire ho gaya hai",
+        "en_hit": [
+          "api",
+          "authentication",
+          "token",
+          "expire"
+        ],
+        "en_total": 4,
+        "hi_hit": [
+          "ho gaya"
+        ],
+        "hi_total": 1,
+        "abusive": false,
+        "ms": 2359
+      },
+      {
+        "text": "Backend deployment successful ho gaya hai.",
+        "transcript_roman": "back end deployment successful ho gaya hai",
+        "en_hit": [
+          "deployment",
+          "successful"
+        ],
+        "en_total": 3,
+        "hi_hit": [
+          "ho gaya"
+        ],
+        "hi_total": 1,
+        "abusive": false,
+        "ms": 1839
+      },
+      {
+        "text": "Maine machine learning model ki accuracy verify kar li hai.",
+        "transcript_roman": "main machine learning model ki accuracy verify kare lai hai",
+        "en_hit": [
+          "machine",
+          "learning",
+          "model",
+          "accuracy",
+          "verify"
+        ],
+        "en_total": 5,
+        "hi_hit": [],
+        "hi_total": 2,
+        "abusive": false,
+        "ms": 1840
+      },
+      {
+        "text": "Tumhari meeting kal saade das baje hai, database optimize karna chahiye.",
+        "transcript_roman": "tumhari meeting kal 10 30 baje hai detaabes ptimaaiz karna chahiye",
+        "en_hit": [
+          "meeting"
+        ],
+        "en_total": 3,
+        "hi_hit": [
+          "tumhar",
+          "kal",
+          "chahiye"
+        ],
+        "hi_total": 3,
+        "abusive": false,
+        "ms": 2663
+      },
+      {
+        "text": "Mujhe lagta hai tumhe pehle system architecture check karna chahiye.",
+        "transcript_roman": "mujhe lagataa hai tumhe pehle system aarkitekchar chek karna chahiye",
+        "en_hit": [
+          "system"
+        ],
+        "en_total": 3,
+        "hi_hit": [
+          "mujhe",
+          "pehle",
+          "chahiye"
+        ],
+        "hi_total": 4,
+        "abusive": false,
+        "ms": 2460
+      }
+    ]
+  },
+  "E-segmented-multi": {
+    "en_hit": 17,
+    "en_total": 22,
+    "hi_hit": 11,
+    "hi_total": 14,
+    "abusive": 0,
+    "cases": [
+      {
+        "text": "Sumeet, tumhara code galat hai, debug karo aur error fix karo.",
+        "transcript_roman": "sumeet tumhara code galat hai debug karo aur error fix karo",
+        "en_hit": [
+          "code",
+          "debug",
+          "error",
+          "fix"
+        ],
+        "en_total": 4,
+        "hi_hit": [
+          "tumhar",
+          "galat",
+          "karo"
+        ],
+        "hi_total": 3,
+        "abusive": false,
+        "ms": 2152
+      },
+      {
+        "text": "API ka authentication token expire ho gaya hai.",
+        "transcript_roman": "api ka authentication token expire ho gaya hai",
+        "en_hit": [
+          "api",
+          "authentication",
+          "token",
+          "expire"
+        ],
+        "en_total": 4,
+        "hi_hit": [
+          "ho gaya"
+        ],
+        "hi_total": 1,
+        "abusive": false,
+        "ms": 2682
+      },
+      {
+        "text": "Backend deployment successful ho gaya hai.",
+        "transcript_roman": "back and deployment successful ho gaya hai",
+        "en_hit": [
+          "deployment",
+          "successful"
+        ],
+        "en_total": 3,
+        "hi_hit": [
+          "ho gaya"
+        ],
+        "hi_total": 1,
+        "abusive": false,
+        "ms": 2445
+      },
+      {
+        "text": "Maine machine learning model ki accuracy verify kar li hai.",
+        "transcript_roman": "main machine learning model ki accuracy verify kar lai hai",
+        "en_hit": [
+          "machine",
+          "learning",
+          "model",
+          "accuracy",
+          "verify"
+        ],
+        "en_total": 5,
+        "hi_hit": [],
+        "hi_total": 2,
+        "abusive": false,
+        "ms": 2115
+      },
+      {
+        "text": "Tumhari meeting kal saade das baje hai, database optimize karna chahiye.",
+        "transcript_roman": "tumhari meeting kal 10 30 baje hai detaabes ptimaaiz karna chahiye",
+        "en_hit": [
+          "meeting"
+        ],
+        "en_total": 3,
+        "hi_hit": [
+          "tumhar",
+          "kal",
+          "chahiye"
+        ],
+        "hi_total": 3,
+        "abusive": false,
+        "ms": 2176
+      },
+      {
+        "text": "Mujhe lagta hai tumhe pehle system architecture check karna chahiye.",
+        "transcript_roman": "mujhe lagate hai tumhe pehle system aarkitekchar chek karna chahiye",
+        "en_hit": [
+          "system"
+        ],
+        "en_total": 3,
+        "hi_hit": [
+          "mujhe",
+          "pehle",
+          "chahiye"
+        ],
+        "hi_total": 4,
+        "abusive": false,
+        "ms": 1989
+      }
+    ]
+  },
+  "F-segmented-edge": {
+    "en_hit": 6,
+    "en_total": 22,
+    "hi_hit": 12,
+    "hi_total": 14,
+    "abusive": 0,
+    "cases": [
+      {
+        "text": "Sumeet, tumhara code galat hai, debug karo aur error fix karo.",
+        "transcript_roman": "sumit tumhara kod galat hai deebag karo aur erar fiks karo",
+        "en_hit": [],
+        "en_total": 4,
+        "hi_hit": [
+          "tumhar",
+          "galat",
+          "karo"
+        ],
+        "hi_total": 3,
+        "abusive": false,
+        "ms": 3049
+      },
+      {
+        "text": "API ka authentication token expire ho gaya hai.",
+        "transcript_roman": "api ka thentikeshan tokan eksapaayar ho gaya hai",
+        "en_hit": [
+          "api"
+        ],
+        "en_total": 4,
+        "hi_hit": [
+          "ho gaya"
+        ],
+        "hi_total": 1,
+        "abusive": false,
+        "ms": 3150
+      },
+      {
+        "text": "Backend deployment successful ho gaya hai.",
+        "transcript_roman": "backend deployment successful ho gaya hai",
+        "en_hit": [
+          "backend",
+          "deployment",
+          "successful"
+        ],
+        "en_total": 3,
+        "hi_hit": [
+          "ho gaya"
+        ],
+        "hi_total": 1,
+        "abusive": false,
+        "ms": 3121
+      },
+      {
+        "text": "Maine machine learning model ki accuracy verify kar li hai.",
+        "transcript_roman": "mainne masheen larning m dal ki ekyooresi vereefaaee kar li hai",
+        "en_hit": [],
+        "en_total": 5,
+        "hi_hit": [
+          "kar li"
+        ],
+        "hi_total": 2,
+        "abusive": false,
+        "ms": 3529
+      },
+      {
+        "text": "Tumhari meeting kal saade das baje hai, database optimize karna chahiye.",
+        "transcript_roman": "tumhari meeting kal 10 30 baje hai detaabes ptimaai karna chahiye",
+        "en_hit": [
+          "meeting"
+        ],
+        "en_total": 3,
+        "hi_hit": [
+          "tumhar",
+          "kal",
+          "chahiye"
+        ],
+        "hi_total": 3,
+        "abusive": false,
+        "ms": 3688
+      },
+      {
+        "text": "Mujhe lagta hai tumhe pehle system architecture check karna chahiye.",
+        "transcript_roman": "mujhe lagataa hai tumhe pehle system aarkitekchar chek karna chahiye",
+        "en_hit": [
+          "system"
+        ],
+        "en_total": 3,
+        "hi_hit": [
+          "mujhe",
+          "pehle",
+          "chahiye"
+        ],
+        "hi_total": 4,
+        "abusive": false,
+        "ms": 3692
+      }
+    ]
+  }
+}

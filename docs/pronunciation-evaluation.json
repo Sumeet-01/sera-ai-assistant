@@ -11,7 +11,7 @@
     },
     {
       "input": "Tumhari meeting kal saade das baje hai.",
-      "must_contain_devanagari": ["मीटिंग", "कल", "सादे दस बजे"]
+      "must_contain_devanagari": ["मीटिंग", "कल", "साढ़े दस बजे"]
     },
     {
       "input": "Is API ka authentication token expire ho gaya hai.",

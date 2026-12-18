@@ -162,7 +162,11 @@ def preprocess_tts_text(text: str, max_sentences: int = 3, max_chars: int = 600)
         if last_punct > max_chars // 2:
             limited = truncated[:last_punct + 1].strip()
         else:
-            limited = truncated.strip()
+            # Never cut mid-word ("breaking suddenly" bug): back off to
+            # the last whole word inside the cap.
+            last_space = truncated.rfind(" ")
+            limited = (truncated[:last_space] if last_space > max_chars // 2
+                       else truncated).strip()
 
     return limited if limited else text[:max_chars]
 
@@ -213,11 +217,12 @@ async def synchronized_text_to_speech(
         # voice is what made pronunciation sound broken.
         speech_text = clean_text
         if resolved_lang.startswith("hi"):
-            # Pronunciation layer (spec §8): dictionary/corrections first,
-            # then transliteration. Display text stays Roman.
-            from backend.perception.pronunciation import full_speech_text
-            speech_text = full_speech_text(clean_text)
-            logger.debug("TTS Hinglish->Devanagari: {}", speech_text[:120])
+            # Segmented pronunciation (measured fix): Hindi words to
+            # Devanagari, English words stay Latin — full transliteration
+            # turned "code" into चोदे. Display text stays Roman.
+            from backend.perception.pronunciation import full_speech_text_v2
+            speech_text = full_speech_text_v2(clean_text, loanword_mode="devanagari")
+            logger.debug("TTS segmented: {}", speech_text[:120])
 
         from backend.core.perf import get_perf
         with get_perf().span("tts_first_audio_ms"):

@@ -62,6 +62,18 @@ Added this pass:
   (`PUT /api/v1/perception/pronunciation`, stored in
   `data/pronunciation.json`). Eval set: `docs/pronunciation-evaluation.json`
   (text-level; audio listening remains manual).
+  **Measured fix (user-reported "code→chode"):** the old pipeline
+  transliterated *all* words to Devanagari, garbling unmapped English.
+  Round-trip eval (`scripts/eval_pronunciation.py`, synth→STT→score):
+  legacy 10–13/22 English words preserved → **segmented (Hindi→
+  Devanagari, English→Latin) + `eleven_multilingual_v2` 17–18/22**,
+  code/debug/error/fix 4/4, machine-learning sentence 5/5. Segmenter
+  uses a Hindi-core set + curved loanword map + a 207k-word English
+  lexicon (`backend/perception/data/english_words.txt.gz`), defaulting
+  unknowns to Latin. Results: `docs/pronunciation-eval-results.json`.
+  Caveat: round-trip STT romanizes Hindi-accented borrowings
+  ("detaabes/ptimaaiz"), so exact-word scores understate human
+  intelligibility for those words.
 
 Deliberately **not** adopted (honest blockers, not oversights):
 

@@ -52,7 +52,10 @@ class Settings(BaseSettings):
     # Keychain). Server-side only — never exposed to the browser.
     elevenlabs_api_key: str = ""
     elevenlabs_voice_id: str = "EXAVITQu4vr4xnSDxMaL"  # Sarah (premade, plan-available)
-    elevenlabs_model_id: str = "eleven_v4_turbo"       # realtime model per ElevenLabs skill
+    # Measured (scripts/eval_pronunciation.py round-trip): multilingual_v2
+    # handles Hinglish code-switching far better than v4_turbo for Hindi
+    # (18/22 English words preserved vs 13/22). Env can override.
+    elevenlabs_model_id: str = "eleven_multilingual_v2"
 
     # ── OpenAI (OPTIONAL — audio transcription fallback only) ─────────────────
     openai_api_key: str = ""

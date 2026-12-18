@@ -151,13 +151,26 @@ def test_knowledge_graph_upsert_dedups_and_strengthens(tmp_path, monkeypatch):
 # ── pronunciation ─────────────────────────────────────────────────────────────
 
 def test_pronunciation_dataset():
-    from backend.perception.pronunciation import full_speech_text
+    from backend.perception.pronunciation import full_speech_text_v2
     data = json.loads((__import__("pathlib").Path(__file__).resolve().parents[2]
                        / "docs" / "pronunciation-evaluation.json").read_text())
     for case in data["cases"]:
-        spoken = full_speech_text(case["input"])
+        spoken = full_speech_text_v2(case["input"], "devanagari")
         for frag in case["must_contain_devanagari"]:
             assert frag in spoken, (case["input"], spoken)
+
+
+def test_segmented_speech_never_transliterates_english():
+    """Regression (user-reported): 'code' must NOT become चोदे."""
+    from backend.perception.pronunciation import classify_word, full_speech_text_v2
+    out = full_speech_text_v2("tumhara code galat hai, debug karo", "devanagari")
+    assert "code" in out and "debug" in out
+    assert "चोदे" not in out and "देबुग" not in out
+    assert "तुम्हारा" in out and "ग़लत" in out and "करो" in out
+    assert classify_word("code") == "english"
+    assert classify_word("authentication") == "english"
+    assert classify_word("karo") == "hindi"
+    assert classify_word("samajh") == "hindi"
 
 
 def test_pronunciation_correction_persists(tmp_path, monkeypatch):
