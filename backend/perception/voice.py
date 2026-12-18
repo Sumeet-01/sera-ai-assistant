@@ -451,9 +451,13 @@ async def generate_speech(
 
     wav = await _generate_speech_uncached(text, voice, speed, lang)
 
-    if len(_phrase_cache) >= _PHRASE_CACHE_MAX:
-        _phrase_cache.pop(next(iter(_phrase_cache)))
-    _phrase_cache[cache_key] = wav
+    # NEVER cache silence: a transient provider failure (rate limit,
+    # quota burst) would otherwise poison this exact phrase forever —
+    # the user hears no sound even after the provider recovers.
+    if not _wav_is_silence(wav):
+        if len(_phrase_cache) >= _PHRASE_CACHE_MAX:
+            _phrase_cache.pop(next(iter(_phrase_cache)))
+        _phrase_cache[cache_key] = wav
     return wav
 
 
@@ -494,7 +498,20 @@ async def _generate_speech_uncached(
                 return wav
             raise RuntimeError("Edge TTS returned silence")
         except Exception as e:
-            logger.error("Cloud TTS failed (no local fallback in cloud mode): {}", e)
+            logger.error("Cloud TTS failed (ElevenLabs + Edge): {}", e)
+            # Last resort (reliability over cloud purity — total silence
+            # is the worst failure): macOS Lekha via `say` needs NO model
+            # load, is instant, and always exists on this machine. The
+            # speech text arriving here is already Devanagari-segmented
+            # for Hindi, which Lekha (hi_IN) handles natively.
+            if platform.system() == "Darwin" and lang.startswith("hi"):
+                try:
+                    wav = _macos_say_fallback(text, lang="hi")
+                    if not _wav_is_silence(wav):
+                        logger.warning("TTS fell back to macOS Lekha (cloud providers down)")
+                        return wav
+                except Exception as le:
+                    logger.error("Lekha last-resort fallback failed: {}", le)
             return _silence_wav(0.5)
     if engine in ("auto", "edge") and not edge_is_blocked():
         try:

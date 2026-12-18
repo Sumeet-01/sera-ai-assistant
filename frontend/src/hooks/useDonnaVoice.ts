@@ -138,7 +138,15 @@ export function useDonnaVoice(): DonnaVoice {
     flushPendingChunks();
   }, [flushPendingChunks]);
 
+  const ttsWarnedRef = useRef(false);
   const fetchSpeakChunk = useCallback(async (text: string, seq: number, signal: AbortSignal) => {
+    const warnOnce = (why: string) => {
+      console.error(`[DONNA voice] TTS chunk failed (${why})`, text.slice(0, 60));
+      if (!ttsWarnedRef.current) {
+        ttsWarnedRef.current = true;
+        showCaption('Awaaz nahi aa rahi — voice provider fail ho gaya. Captions chal rahe hain; backend terminal mein ElevenLabs/Edge errors check karo.', 'system', 12000);
+      }
+    };
     try {
       const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
       const form = new FormData();
@@ -149,17 +157,18 @@ export function useDonnaVoice(): DonnaVoice {
         method: 'POST', body: form, signal, headers: authHeaders(),
       });
       if (signal.aborted) return;
-      if (!res.ok) { failChunk(seq); return; }
+      if (!res.ok) { warnOnce(`HTTP ${res.status}`); failChunk(seq); return; }
       const data = await res.json();
       if (data.audio && !signal.aborted) {
+        ttsWarnedRef.current = false;
         pendingChunksRef.current.set(seq, data);
         flushPendingChunks();
-      } else if (!signal.aborted) failChunk(seq);
+      } else if (!signal.aborted) { warnOnce('empty audio'); failChunk(seq); }
     } catch (e) {
-      if (!signal.aborted) failChunk(seq);
+      if (!signal.aborted) { warnOnce((e as Error)?.message || 'network'); failChunk(seq); }
       if ((e as Error)?.name !== 'AbortError') console.error('[DONNA voice] TTS chunk error:', e);
     }
-  }, [failChunk, flushPendingChunks]);
+  }, [failChunk, flushPendingChunks, showCaption]);
 
   const queueSpeakText = useCallback((text: string) => {
     const clean = text.trim();

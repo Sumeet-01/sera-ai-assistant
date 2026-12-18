@@ -69,11 +69,15 @@ export default function DonnaVoicePlayer() {
         setIsSpeaking(true);
       };
       audio.onended = advance;
-      audio.onerror = advance;
+      audio.onerror = () => {
+        console.error('[DONNA voice] audio playback error:', audio.error?.message);
+        advance();
+      };
 
       try {
         await audio.play();
-      } catch {
+      } catch (e) {
+        console.error('[DONNA voice] audio.play() rejected:', e);
         advance();
       }
     };

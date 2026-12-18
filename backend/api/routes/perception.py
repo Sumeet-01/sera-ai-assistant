@@ -230,6 +230,15 @@ async def synchronized_text_to_speech(
                 speech_text, voice=resolved_voice, speed=resolved_speed, lang=resolved_lang,
             )
 
+        # Silent failure must never look like success: if every voice
+        # provider failed, generate_speech returns silence-safe bytes.
+        # Surface 502 so the client can tell the user instead of
+        # playing 0.5s of nothing (the "no sound" bug).
+        from backend.perception.voice import _wav_is_silence
+        if _wav_is_silence(wav_bytes):
+            logger.error("TTS produced NO audio for {} chars (all providers failed)", len(speech_text))
+            raise HTTPException(status_code=502, detail="Voice provider unavailable — no audio generated. Check backend logs (ElevenLabs quota / Edge).")
+
         # 3. Viseme generation — write to temp file for Rhubarb
         with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
             tmp.write(wav_bytes)
@@ -253,6 +262,8 @@ async def synchronized_text_to_speech(
             "char_count": len(clean_text),
         }
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error("Synchronized TTS failed: {}", e)
         raise HTTPException(
