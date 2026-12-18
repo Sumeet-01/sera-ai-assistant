@@ -44,7 +44,8 @@ Thumbs.db
 *.db
 *.sqlite
 *.sqlite3
-data/
+/data/
+backend/data/
 /memory/
 
 # ── Logs ──────────────────────────────────────────────────────────────────────
