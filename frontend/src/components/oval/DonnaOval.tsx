@@ -30,6 +30,7 @@ interface FacePose {
 
 const POSES: Record<DonnaState, FacePose> = {
   IDLE:        { browY: 0,  browRotL: 0,   browRotR: 0,   eyeY: 0,  eyeSquash: 1,    mouthCurve: 1,   mouthH: 18, rim: '129,140,160',  rimOpacity: 0.16, pupilDX: 0,    pupilDY: 0 },
+  INTERRUPTED: { browY: -3, browRotL: 3,   browRotR: -3,  eyeY: 0,  eyeSquash: 1.05, mouthCurve: 0.1, mouthH: 6,  rim: '168,230,255',  rimOpacity: 0.3,  pupilDX: 0,    pupilDY: 0 },
   LISTENING:   { browY: -4, browRotL: -4,  browRotR: 4,   eyeY: 0,  eyeSquash: 1.06, mouthCurve: 0.35, mouthH: 9,  rim: '180,220,255',  rimOpacity: 0.34, pupilDX: 0,    pupilDY: 0 },
   THINKING:    { browY: -1, browRotL: 6,   browRotR: -6,  eyeY: -3, eyeSquash: 0.94, mouthCurve: 0,   mouthH: 3,  rim: '196,181,253',  rimOpacity: 0.26, pupilDX: -0.8, pupilDY: -0.7 },
   SPEAKING:    { browY: -2, browRotL: -3,  browRotR: 3,   eyeY: 0,  eyeSquash: 1,    mouthCurve: 0.7, mouthH: 12,  rim: '168,230,255',  rimOpacity: 0.32, pupilDX: 0,    pupilDY: 0 },
@@ -63,7 +64,7 @@ const EMOTION_POSE_OVERRIDES: Record<string, FacePose> = {
   THINK_TILT: POSES.THINKING,
 };
 const OVERLAY_MS = 3000;
-const OVERLAY_BLOCKED_STATES: DonnaState[] = ['LOCKED', 'SLEEPING', 'UNRECOGNIZED', 'ENROLLING'];
+const OVERLAY_BLOCKED_STATES: DonnaState[] = ['LOCKED', 'SLEEPING', 'UNRECOGNIZED', 'ENROLLING', 'INTERRUPTED'];
 
 interface Props {
   onTap?: () => void;

@@ -3,6 +3,7 @@ import { create } from 'zustand';
 // ─── Core agent state machine ─────────────────────────────────────────────────
 export type DonnaState =
   | 'IDLE'
+  | 'INTERRUPTED'
   | 'LISTENING'
   | 'THINKING'
   | 'SPEAKING'

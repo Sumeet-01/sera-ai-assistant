@@ -676,7 +676,14 @@ export function useDonnaVoice(): DonnaVoice {
           } catch { /* best effort */ }
           activeResponseIdRef.current = null;
           resetSpeech();
-          store.setState('LISTENING');
+          // Brief INTERRUPTED pose (avatar acknowledges the cut-in),
+          // then LISTENING via beginListen. Guard: only auto-revert if
+          // nothing else has moved the state machine on since.
+          store.setState('INTERRUPTED');
+          setTimeout(() => {
+            const s = useBehaviorStore.getState();
+            if (s.state === 'INTERRUPTED') s.setState('LISTENING');
+          }, 350);
           void beginListenRef.current?.();
         }
       } else loudTicks = 0;

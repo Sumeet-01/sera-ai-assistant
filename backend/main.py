@@ -73,7 +73,26 @@ async def lifespan(app: FastAPI):
     safety_manager.set_mode(mode_map.get(settings.execution_mode, ExecutionMode.SUPERVISED))
 
     logger.success("Donna OS v{} online ✨ (local-first)", settings.app_version)
+
+    # Periodic memory consolidation (background; never on conversational path)
+    _consolidation_task = None
+    if settings.donna_memory_enabled:
+        try:
+            from backend.memory.consolidation import run_consolidation_loop
+            _consolidation_task = asyncio.create_task(run_consolidation_loop())
+        except Exception as e:
+            logger.warning("Consolidation loop not started: {}", e)
     yield
+
+    if _consolidation_task is not None:
+        _consolidation_task.cancel()
+        # gather(return_exceptions=True): awaiting a cancelled task directly
+        # would poison this lifespan task's cancelling count (py3.11+) and
+        # surface as a spurious CancelledError to TestClient/production.
+        await asyncio.gather(_consolidation_task, return_exceptions=True)
+        _cur = asyncio.current_task()
+        if _cur is not None and _cur.cancelling():
+            _cur.uncancel()
 
     # Cleanup
     from backend.core.postgres import close_pg_pool

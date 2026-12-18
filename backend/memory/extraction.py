@@ -412,8 +412,19 @@ async def extract_and_store_memories(
                            "procedural": "prefers_working_style"}.get(cand["category"])
                     if rel:
                         obj = cand.get("normalized_value") or cand["content"]
-                        upsert_edge(user_id, getattr(identity, "display_name", "") or "Sumeet",
-                                    rel, obj[:80], confidence=cand.get("confidence", 0.8))
+                        subj = getattr(identity, "display_name", "") or "Sumeet"
+                        upsert_edge(user_id, subj, rel, obj[:80],
+                                    confidence=cand.get("confidence", 0.8))
+                        # Postgres mirror (memory_relations, migration 002)
+                        try:
+                            await db.insert("memory_relations", {
+                                "user_id": user_uuid, "subject": subj,
+                                "relation": rel, "object": obj[:200],
+                                "confidence": cand.get("confidence", 0.8),
+                                "source": "conversation",
+                            })
+                        except Exception:
+                            pass
                 except Exception:
                     pass
                 try:

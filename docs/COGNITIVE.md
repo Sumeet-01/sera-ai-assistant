@@ -176,3 +176,79 @@ assertions, `next build`, and the before/after benchmark above.
 Known gaps (manual/hardware): real-audio latency (mic→STT→first
 audible word), interruption feel with real speakers/echo, TTS audio
 quality on the pronunciation dataset, camera/voice accuracy.
+
+## Second-tranche additions
+
+- **Consolidation rewritten on Postgres** (`backend/memory/consolidation.py`,
+  previously dead Supabase code): duplicate merging (keep highest
+  confidence, supersede rest), overdue-prospective expiry, old
+  temporary-episodic expiry; runs periodically from app lifespan.
+- **Critical evaluation** (§39): decision-shaped turns (deep tier or
+  decision cues) get an injected evidence/assumptions/risks section;
+  `reasoning_tier` metadata on every turn.
+- **Knowledge-graph Postgres mirror**: extraction also writes
+  `memory_relations` rows (migration 002 table now actually used).
+- **Fine-tune dataset infra-lite** (§33): `backend/memory/dataset.py`
+  + `scripts/export_finetune_dataset.py` (consent/status filter,
+  sensitive filter, dedup, deterministic_hash split). No training.
+- **INTERRUPTED avatar state** (§11): brief pose on barge-in.
+- **Memory retrieval evaluation** (§54): Hinglish precision@2 dataset
+  test over the reranker (simulated corpus).
+
+## 60-section coverage map (honest)
+
+Covered = implemented + tested at the stated level. Partial = v1
+subset works, remainder noted. Deferred = deliberately not built
+(blocker/reason in docs above).
+
+- §1 Process/baseline: Covered · §2 Human conversation: Partial
+  (token+sentence streaming; STT utterance-based) · §3 Streaming audio
+  input: Partial (persistent client mic/VAD; no server frame stream) ·
+  §4 Streaming ASR: Partial (Gemini utterance + WebSpeech interim;
+  no streaming provider credentials) · §5 Turn detection: Covered ·
+  §6 Response streaming: Covered · §7 Streaming TTS: Partial
+  (sentence-incremental; provider stream buffered for visemes) ·
+  §8 Pronunciation: Partial (text layer covered; audio eval manual) ·
+  §9 Voice delivery: Covered · §10 Interruption: Partial (~200ms
+  client stop + stale-drop; server generation not task-cancelled) ·
+  §11 State machine: Covered · §12 Latency targets: Partial
+  (fast paths measured; full audio loop manual)
+- §13 Memory philosophy: Covered · §14 Working: Covered ·
+  §15 Semantic: Covered · §16 Episodic: Partial (extraction v1) ·
+  §17 Procedural: Partial (v1 typed extraction) · §18 Relationship:
+  Covered · §19 Prospective: Covered (v1, real due dates only) ·
+  §20 Extraction pipeline: Covered · §21 Data model: Covered
+  (migration 002) · §22 Storage: Covered (existing stack chosen) ·
+  §23 Hybrid retrieval: Covered (v1 rerank; embedding-model benchmark
+  deferred) · §24 Consolidation: Covered
+- §25 Behavioural intelligence: Covered (v1, explicit signals only) ·
+  §26 Pattern engine: Covered (v1 EWMA/frequency) · §27 Confidence:
+  Covered · §28 Knowledge graph: Covered (v1 JSON + Postgres mirror)
+- §29 Learning definition: Covered · §30 Online ML: Partial
+  (Bayesian only; River/sklearn deferred with justification) ·
+  §31 Feedback: Covered · §32 Deep learning: Partial (existing
+  pretrained face/voice/embeddings only; no new DL models) ·
+  §33 Fine-tuning: Partial (dataset infra only; training deferred) ·
+  §34 Improvement loop: Partial (memory/prefs loop live; trainer
+  deployment gates documented, not automated)
+- §35 Emotional understanding: Covered (v1 text cues) · §36 Emotional
+  context: Covered · §37 Response policy: Covered
+- §38 Truth principle: Covered · §39 Critical thinking: Covered ·
+  §40 Anti-sycophancy: Covered (prompt + scenario tests) ·
+  §41 Factual accuracy: Covered
+- §42 Anticipation: Covered (v1) · §43 Proactive relevance: Partial
+  (cooldown yes; scoring minimal)
+- §44 Architecture: Covered · §45 Model routing: Partial
+  (tier+intent; quality/latency eval per-tier manual) · §46 Async:
+  Covered · §47 Resource optimisation: Partial (cache/timeout/pools)
+- §48 Owner-specific learning: Covered · §49 Privacy controls:
+  Partial (env toggles + existing UI; no memory-export endpoint) ·
+  §50 Learning protection: Covered
+- §51 UI preservation: Covered · §52 Avatar sync: Covered
+- §53 Conversation tests: Partial (unit/benchmark; live audio manual) ·
+  §54 Memory evaluation: Covered (v1 simulated dataset) ·
+  §55 Behavioural evaluation: Covered (v1) · §56 Personality/
+  truthfulness evaluation: Covered (prompt-level; live answers not
+  asserted) · §57 Performance monitoring: Covered
+- §58 Roadmap order: Covered · §59 Reporting: Covered ·
+  §60 Directive: Covered (ongoing)
