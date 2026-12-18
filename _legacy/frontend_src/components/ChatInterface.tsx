@@ -1,6 +1,6 @@
 "use client";
 /**
- * S.E.R.A — Chat Interface
+ * Donna — Chat Interface
  * Glassmorphic chat panel with voice-push-to-talk, text input,
  * streaming token display, and language mode selector.
  */
@@ -8,10 +8,10 @@
 import { useState, useRef, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { switchLanguage } from "@/lib/api";
-import type { SeraMessage } from "@/hooks/useWebSocket";
+import type { DonnaMessage } from "@/hooks/useWebSocket";
 
 interface ChatProps {
-  messages: SeraMessage[];
+  messages: DonnaMessage[];
   streamBuffer: string;
   isThinking: boolean;
   onSendText: (text: string) => void;
@@ -78,7 +78,7 @@ export default function ChatInterface({
               className={[
                 "text-[8px] font-mono px-2 py-0.5 rounded-full border transition-all",
                 language === opt.id
-                  ? "border-sera-cyan text-sera-cyan bg-sera-cyan/10"
+                  ? "border-donna-cyan text-donna-cyan bg-donna-cyan/10"
                   : "border-white/15 text-white/40 hover:border-white/30",
               ].join(" ")}
             >
@@ -169,7 +169,7 @@ export default function ChatInterface({
             "w-9 h-9 rounded-full border-2 flex items-center justify-center flex-shrink-0 transition-all",
             recording
               ? "animate-pulse-glow border-red-500 bg-red-500/20"
-              : "border-sera-cyan/40 bg-sera-cyan/10 hover:border-sera-cyan",
+              : "border-donna-cyan/40 bg-donna-cyan/10 hover:border-donna-cyan",
           ].join(" ")}
           title="Hold to speak"
         >
@@ -201,7 +201,7 @@ export default function ChatInterface({
           className={[
             "w-9 h-9 rounded-full border-2 flex items-center justify-center flex-shrink-0 transition-all",
             input.trim()
-              ? "border-sera-cyan bg-sera-cyan/20 hover:bg-sera-cyan/30 text-sera-cyan"
+              ? "border-donna-cyan bg-donna-cyan/20 hover:bg-donna-cyan/30 text-donna-cyan"
               : "border-white/10 text-white/20 cursor-not-allowed",
           ].join(" ")}
         >

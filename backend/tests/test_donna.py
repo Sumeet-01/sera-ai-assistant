@@ -1,5 +1,5 @@
 """
-S.E.R.A. OS — Backend Test Suite
+Donna OS — Backend Test Suite
 Unit + integration tests for safety, tools, memory, agent, API.
 Run: ./backend/.venv/bin/python -m pytest backend/tests/ -q
 Requires: Postgres, Redis, Qdrant, Ollama running (integration tests
@@ -180,15 +180,15 @@ def test_skill_safety_blocks_dangerous():
 # ── Agent helpers ─────────────────────────────────────────────────────────
 
 def test_parse_uuid_fallback():
-    from backend.agents.sera_agent import _parse_uuid
+    from backend.agents.donna_agent import _parse_uuid
     assert str(_parse_uuid("00000000-0000-0000-0000-000000000001")) == "00000000-0000-0000-0000-000000000001"
     assert str(_parse_uuid("not-a-uuid")) == "00000000-0000-0000-0000-000000000000"
     assert str(_parse_uuid("dev-user")) == "00000000-0000-0000-0000-000000000000"
 
 
 def test_build_prompt_unified():
-    from backend.agents.sera_agent import SeraState, build_prompt
-    state = SeraState(
+    from backend.agents.donna_agent import DonnaState, build_prompt
+    state = DonnaState(
         user_id="00000000-0000-0000-0000-000000000001",
         session_id="00000000-0000-0000-0000-000000000002",
         message="hello",
@@ -205,7 +205,7 @@ def test_build_prompt_unified():
 
 
 def test_select_model_covers_intents():
-    from backend.agents.sera_agent import select_model
+    from backend.agents.donna_agent import select_model
     for intent in ("chat", "task", "memory_query", "code", "automation", "perception", "unknown"):
         assert select_model(intent)
 
@@ -322,7 +322,7 @@ def test_api_token_required_when_configured():
     from backend.core.config import settings
     from backend.main import app
 
-    settings.sera_api_token = "test-token-123"
+    settings.donna_api_token = "test-token-123"
     try:
         with TestClient(app, raise_server_exceptions=False) as client:
             assert client.get("/api/v1/voices").status_code == 401
@@ -334,7 +334,7 @@ def test_api_token_required_when_configured():
             ).status_code == 200
             assert client.get("/api/v1/memory/facts").status_code == 401
     finally:
-        settings.sera_api_token = ""
+        settings.donna_api_token = ""
 
 
 # ── Single persona (Donna) + Hinglish only ──────────────────────────────────
@@ -556,7 +556,7 @@ def test_profanity_filter():
 
 
 def test_feminine_self_grammar_and_clean_final():
-    from backend.agents.sera_agent import clean_final_response
+    from backend.agents.donna_agent import clean_final_response
     out = clean_final_response("Main Google par search karta hoon aur bata sakta hoon.")
     assert "karti hoon" in out and "sakti hoon" in out
     out2 = clean_final_response("Namaste Sumeet, kaise madarchod ho?")
@@ -564,9 +564,12 @@ def test_feminine_self_grammar_and_clean_final():
 
 
 def test_greeting_fast_path():
-    from backend.agents.sera_agent import _greeting_reply
-    assert _greeting_reply("kya hal chal") is not None
-    assert "sakti hoon" in _greeting_reply("kya haal chal")
+    from backend.agents.donna_agent import _greeting_reply
+    g = _greeting_reply("kya hal chal")
+    assert g is not None
+    # Owner default: tum-form, warm, no generic 'help kar sakti hoon' closer.
+    assert "aap" not in g.lower()
+    assert "kya kar sakti hoon" not in g.lower()
     assert _greeting_reply("namaste donna") is not None
     # Memory questions still go to the LLM (needs retrieved context).
     assert _greeting_reply("namaste donna mera naam kya hai") is None
@@ -574,7 +577,7 @@ def test_greeting_fast_path():
 
 
 def test_explicit_search_detection():
-    from backend.agents.sera_agent import _explicit_search_query
+    from backend.agents.donna_agent import _explicit_search_query
     assert _explicit_search_query("Aaj mausam kaisa hai, search karke batao?") is not None
     assert "weather" in _explicit_search_query("aaj ka mausam kaisa hai")
     assert _explicit_search_query("tum kaun ho") is None
@@ -643,7 +646,7 @@ def test_roman_script_rule_prompt_and_enforcement():
     never Devanagari — in the prompt AND enforced deterministically."""
     import re
 
-    from backend.agents.sera_agent import clean_final_response
+    from backend.agents.donna_agent import clean_final_response
     from backend.core.personas import LANGUAGES, PERSONAS
     from backend.perception.hinglish import devanagari_to_roman
 

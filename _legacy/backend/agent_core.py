@@ -1,5 +1,5 @@
 """
-S.E.R.A — Agent Core
+Donna — Agent Core
 The cognitive engine: Ollama LLM + tool-calling loop + persistent memory.
 
 Tools available to the agent:

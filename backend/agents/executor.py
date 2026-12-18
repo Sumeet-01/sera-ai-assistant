@@ -1,8 +1,8 @@
 """
-S.E.R.A. OS — Executor Node
+Donna OS — Executor Node
 Step verification for the agent loop.
 Primary: local Ollama fast model. Cloud (Haiku) optional.
-Used by sera_agent for the verification step.
+Used by donna_agent for the verification step.
 """
 
 from __future__ import annotations

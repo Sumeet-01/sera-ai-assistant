@@ -1,5 +1,5 @@
 """
-S.E.R.A. OS — Chat Routes
+Donna OS — Chat Routes
 Non-streaming HTTP chat + voices + session history.
 
 Streaming lives on the WebSocket in backend/main.py. Persistence is
@@ -46,7 +46,9 @@ async def chat(req: ChatRequest, user: dict = Depends(get_current_user)):
     Persistence is handled by run_agent → persist_conversation
     (Postgres), the same path the WebSocket uses.
     """
-    user_id = user.get("id") if user else req.user_id
+    # Recognized identity (validated against the registry) wins so the
+    # HTTP fallback shares memory isolation with the WebSocket path.
+    user_id = _scoped_user_id(req.user_id, user) if user else req.user_id
     if not user_id:
         raise HTTPException(status_code=401, detail="User identity required")
     session_id = req.session_id or str(uuid.uuid4())
@@ -61,7 +63,7 @@ async def chat(req: ChatRequest, user: dict = Depends(get_current_user)):
         # safety gate still controls every tool execution.
 
     try:
-        from backend.agents.sera_agent import run_agent
+        from backend.agents.donna_agent import run_agent
         result = await run_agent(
             user_id=user_id,
             session_id=session_id,
@@ -99,14 +101,34 @@ async def list_voices(user: dict = Depends(get_current_user)):
 
 # ── Session Management ───────────────────────────────────────────────────────
 
+def _scoped_user_id(requested: str | None, auth_user: dict) -> str:
+    """Resolve which user's sessions may be listed/read.
+
+    The recognized biometric identity (client-supplied ``user_id``) is
+    honored only when it is the dev identity or an active registry
+    identity; anything else falls back to the authenticated user, so
+    session history can never be read across identities by guessing IDs
+    outside the registry.
+    """
+    if requested:
+        try:
+            from backend.identity.store import validate_ws_user
+            if validate_ws_user(requested):
+                return requested
+        except Exception:
+            pass
+    return auth_user["id"]
+
+
 @router.get("/sessions")
-async def list_sessions(user: dict = Depends(get_current_user)):
-    """List user's chat sessions, most recently updated first."""
+async def list_sessions(user_id: str | None = None,
+                        user: dict = Depends(get_current_user)):
+    """List the (recognized) user's chat sessions, most recently updated first."""
     db = await get_db()
     try:
         rows = await db.fetch(
             "SELECT * FROM sessions WHERE user_id = $1 ORDER BY updated_at DESC LIMIT 50",
-            parse_uuid(user["id"]),
+            parse_uuid(_scoped_user_id(user_id, user)),
         )
         return {"sessions": rows}
     except Exception as e:
@@ -121,7 +143,7 @@ async def create_session(user: dict = Depends(get_current_user)):
     session_id = uuid.uuid4()
     try:
         user_uuid = parse_uuid(user["id"])
-        await ensure_profile(db, user_uuid, user.get("email", "dev@sera.local"))
+        await ensure_profile(db, user_uuid, user.get("email", "dev@donna.local"))
         row = await db.fetchrow(
             "INSERT INTO sessions (id, user_id, title) VALUES ($1, $2, $3) RETURNING *",
             session_id, user_uuid, "New Conversation",
@@ -139,15 +161,16 @@ async def create_session(user: dict = Depends(get_current_user)):
 async def get_messages(
     session_id: str,
     limit: int = 50,
+    user_id: str | None = None,
     user: dict = Depends(get_current_user),
 ):
-    """Get messages for a session, oldest first."""
+    """Get messages for a session (scoped to the recognized user), oldest first."""
     db = await get_db()
     try:
         rows = await db.fetch(
             "SELECT * FROM messages WHERE session_id = $1 AND user_id = $2 "
             "ORDER BY created_at ASC LIMIT $3",
-            parse_uuid(session_id), parse_uuid(user["id"]), limit,
+            parse_uuid(session_id), parse_uuid(_scoped_user_id(user_id, user)), limit,
         )
         return {"messages": rows}
     except Exception as e:

@@ -1,5 +1,5 @@
 """
-S.E.R.A. OS — Voice Stack (Local-First)
+Donna OS — Voice Stack (Local-First)
 Speech-to-Text via faster-whisper | Text-to-Speech via kokoro-onnx.
 
 Fix log (Phase 5D+):
@@ -11,6 +11,7 @@ Fix log (Phase 5D+):
 from __future__ import annotations
 
 import asyncio
+import base64
 import io
 import json
 import os
@@ -21,12 +22,14 @@ import tempfile
 import wave
 from pathlib import Path
 
+import httpx
 import numpy as np
 import soundfile as sf
 from loguru import logger
 
 from backend.core.config import settings
 from backend.perception.edge_tts import block_edge, edge_is_blocked, generate_edge_speech
+from backend.perception.eleven_tts import elevenlabs_configured, generate_elevenlabs_speech
 
 # ── Model state ──────────────────────────────────────────────────────────────
 _stt_model = None
@@ -166,18 +169,153 @@ def _transcribe_with_hex(audio_data: bytes, language: str) -> str:
             pass
 
 
+# ── Custom vocabulary (Hex-style spelling fixes) ─────────────────────────────
+# Stored in backend/data/vocabulary.json as [{"wrong": "sumeet sir", "right": "Sumeet"}]
+# or plain strings (exact spelling enforced case-insensitively, whole-word).
+# Applied as post-correction on every transcript — the STT engines get no
+# reliable custom-vocabulary biasing on this stack, so deterministic fixes win.
+
+import re as _re
+
+_VOCAB_PATH = MODELS_DIR.parent / "vocabulary.json"
+
+
+def load_vocabulary(path: Path = _VOCAB_PATH) -> list[dict]:
+    try:
+        raw = json.loads(path.read_text())
+    except (OSError, json.JSONDecodeError):
+        return []
+    out: list[dict] = []
+    if isinstance(raw, list):
+        for item in raw:
+            if isinstance(item, str) and item.strip():
+                out.append({"wrong": item.strip().lower(), "right": item.strip()})
+            elif isinstance(item, dict) and item.get("wrong") and item.get("right"):
+                out.append({"wrong": str(item["wrong"]).strip().lower(),
+                            "right": str(item["right"]).strip()})
+    return out
+
+
+def apply_vocabulary(text: str, entries: list[dict] | None = None) -> str:
+    """Whole-word/phrase spelling correction (case-insensitive match,
+    replacement keeps its own casing). No entries -> text unchanged."""
+    if not text:
+        return text
+    if entries is None:
+        entries = load_vocabulary()
+    result = text
+    for e in entries:
+        wrong = e.get("wrong", "").strip().lower()
+        right = e.get("right", "").strip()
+        if not wrong or not right:
+            continue
+        pattern = r"(?<!\w)" + _re.escape(wrong) + r"(?!\w)"
+        result = _re.sub(pattern, right.replace("\\", "\\\\"), result, flags=_re.IGNORECASE)
+    return result
+
+
+def _normalize_to_wav(audio_data: bytes) -> bytes | None:
+    """Transcode any browser container (webm/opus, mp4/aac, ogg, ...) to
+    16kHz mono WAV via ffmpeg. Some Chromium forks (e.g. Arc) emit
+    MediaRecorder containers that `hex` and PyAV reject outright
+    ("Invalid data found when processing input") even though the audio
+    itself is fine — normalizing here makes STT container-proof."""
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg or not audio_data:
+        return None
+    try:
+        proc = subprocess.run(
+            [ffmpeg, "-v", "error", "-i", "pipe:0", "-f", "wav", "-ar", "16000", "-ac", "1", "pipe:1"],
+            input=audio_data, capture_output=True, timeout=30,
+        )
+        if proc.returncode == 0 and proc.stdout and proc.stdout[:4] == b"RIFF":
+            return proc.stdout
+    except Exception as e:
+        logger.warning("ffmpeg normalize failed: {}", e)
+    return None
+
+
+def _parse_cloud_transcript(payload: dict) -> str:
+    """Gemini generateContent payload -> transcript text (first candidate)."""
+    try:
+        parts = (payload.get("candidates") or [{}])[0].get("content", {}).get("parts") or []
+        return "".join(p.get("text", "") for p in parts).strip()
+    except Exception:
+        return ""
+
+
+async def _transcribe_with_gemini_cloud(audio_data: bytes, language: str) -> str:
+    """Cloud STT via Google Gemini audio input — NO local model runs.
+    Audio is sent as inline base64 (utterances are short); the same
+    normalization to WAV happens before this in transcribe_audio."""
+    api_key = getattr(settings, "gemini_api_key", "")
+    if not api_key:
+        raise RuntimeError("GEMINI_API_KEY not set — cloud STT unavailable")
+    suffix = _audio_suffix(audio_data)
+    mime = {".wav": "audio/wav", ".webm": "audio/webm", ".m4a": "audio/mp4",
+            ".mp3": "audio/mpeg", ".ogg": "audio/ogg"}.get(suffix, "audio/wav")
+    prompt = (
+        f"Transcribe this audio exactly as spoken. The spoken language is "
+        f"Hindi/Hinglish (code: {language or 'hi'}). Return ONLY the transcript text."
+    )
+    payload = {
+        "contents": [{"parts": [
+            {"inlineData": {"mimeType": mime, "data": base64.b64encode(audio_data).decode()}},
+            {"text": prompt},
+        ]}],
+        "generationConfig": {"temperature": 0},
+    }
+    model = getattr(settings, "gemini_model", "") or "gemini-2.5-flash"
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    async with httpx.AsyncClient(timeout=60) as client:
+        r = await client.post(url, json=payload, headers={"x-goog-api-key": api_key})
+        r.raise_for_status()
+        text = _parse_cloud_transcript(r.json())
+    if not text:
+        raise RuntimeError("cloud STT returned empty transcript")
+    return text
+
+
 async def transcribe_audio(audio_data: bytes, language: str = "hi") -> dict:
     """Transcribe audio bytes (Hindi/Hinglish-first).
 
-    Engine order per STT_ENGINE: Hex local models (`hex transcribe`)
-    first, faster-whisper fallback. Set STT_ENGINE=whisper to skip Hex.
+    STT_ENGINE=cloud (DEFAULT): Google Gemini — no local model runs, and
+    there is deliberately NO local fallback (a cloud failure surfaces as
+    an error, never a surprise local load). "hex"/"whisper" remain as
+    explicit local opt-ins with their existing fallback chain.
     """
-    engine = (getattr(settings, "stt_engine", "hex") or "hex").lower()
+    if not audio_data:
+        return {"text": "", "language": language or "hi", "status": "ok", "engine": "empty"}
+
+    # Container-proofing: normalize anything that isn't already WAV.
+    if _audio_suffix(audio_data) != ".wav":
+        wav = await asyncio.to_thread(_normalize_to_wav, audio_data)
+        if wav:
+            audio_data = wav
+        else:
+            logger.warning("STT: could not normalize container ({} bytes), trying raw", len(audio_data))
+
+    engine = (getattr(settings, "stt_engine", "cloud") or "cloud").lower()
+    if engine == "cloud":
+        try:
+            text = await _transcribe_with_gemini_cloud(audio_data, language or "hi")
+            return {
+                "text": apply_vocabulary(text.strip()),
+                "language": language or "hi",
+                "status": "ok",
+                "engine": "gemini-cloud",
+            }
+        except Exception as e:
+            if len(audio_data) < 2000:
+                logger.warning("Cloud STT: empty/tiny audio ({} bytes): {}", len(audio_data), e)
+                return {"text": "", "language": language or "hi", "status": "ok", "engine": "empty"}
+            logger.error("Cloud STT failed (no local fallback in cloud mode): {}", e)
+            return {"text": "", "status": "error", "error": str(e)}
     if engine == "hex":
         try:
             text = await asyncio.to_thread(_transcribe_with_hex, audio_data, language or "hi")
             return {
-                "text": text.strip(),
+                "text": apply_vocabulary(text.strip()),
                 "language": language or "hi",
                 "status": "ok",
                 "engine": "hex",
@@ -191,13 +329,19 @@ async def transcribe_audio(audio_data: bytes, language: str = "hi") -> dict:
         segments, info = model.transcribe(audio_io, beam_size=5, language=language)
         text = " ".join(s.text for s in segments)
         return {
-            "text": text.strip(),
+            "text": apply_vocabulary(text.strip()),
             "language": info.language,
             "language_probability": info.language_probability,
             "status": "ok",
             "engine": "faster-whisper",
         }
     except Exception as e:
+        # Tiny/undecodable uploads (mic hiccup, instant tap, truncated
+        # recording) are "no speech", not a server error — the frontend's
+        # re-listen flow handles them gracefully instead of a 500 loop.
+        if len(audio_data) < 2000 or "Invalid data" in str(e):
+            logger.warning("STT: empty/undecodable audio ({} bytes): {}", len(audio_data), e)
+            return {"text": "", "language": language or "hi", "status": "ok", "engine": "empty"}
         logger.error("STT Error: {}", e)
         return {"text": "", "status": "error", "error": str(e)}
 
@@ -292,12 +436,11 @@ async def generate_speech(
     Generate WAV speech bytes from text. Never raises.
 
     Engine priority:
-      Edge Neural female voices first (hi-IN-SwaraNeural for Donna —
-      benchmarked most natural; macOS Lekha is intelligible but robotic,
-      Kokoro Hindi garbled) with a first-byte watchdog + 60s circuit
-      breaker, then local fallbacks: macOS Lekha (Hindi) → Kokoro ONNX
-      → macOS say → silence. TTS_ENGINE=local disables Edge (offline).
-    Identical phrases are served from an in-memory cache.
+      TTS_ENGINE=cloud (DEFAULT): Edge Neural online voices ONLY — no
+      local model is ever loaded; on failure returns silence-safe wav.
+      "auto"/"edge": Edge first (hi-IN-SwaraNeural for Donna) with local
+      fallbacks (macOS Lekha → Kokoro → macOS say → silence).
+      "local": fully offline. Identical phrases are cached in-memory.
     """
     if not text.strip():
         return _silence_wav(0.5)
@@ -321,7 +464,38 @@ async def _generate_speech_uncached(
     # breaker. Donna is female: hi-IN-SwaraNeural. On timeout/failure
     # we block Edge for 60s and fall through to local voices, so a
     # reply stays mostly in one voice instead of flip-flopping.
-    engine = (getattr(settings, "tts_engine", "auto") or "auto").lower()
+    engine = (getattr(settings, "tts_engine", "cloud") or "cloud").lower()
+    if engine == "elevenlabs":
+        # ElevenLabs only — Donna's primary voice. Never loads a local model.
+        try:
+            wav = await generate_elevenlabs_speech(text, lang=("hi" if lang.startswith("hi") else "en"))
+            if not _wav_is_silence(wav):
+                return wav
+            raise RuntimeError("ElevenLabs TTS returned silence")
+        except Exception as e:
+            logger.error("ElevenLabs TTS failed (no local fallback in elevenlabs mode): {}", e)
+            return _silence_wav(0.5)
+    if engine == "cloud":
+        # Cloud-only chain: ElevenLabs (if configured) → Edge Neural.
+        # NEVER loads Kokoro/Lekha; failures degrade within the cloud.
+        if elevenlabs_configured():
+            try:
+                wav = await generate_elevenlabs_speech(text, lang=("hi" if lang.startswith("hi") else "en"))
+                if not _wav_is_silence(wav):
+                    logger.debug("ElevenLabs TTS (cloud): {} chars → {} bytes WAV", len(text), len(wav))
+                    return wav
+                raise RuntimeError("ElevenLabs TTS returned silence")
+            except Exception as e:
+                logger.warning("ElevenLabs TTS unavailable, falling back to Edge (cloud): {}", e)
+        try:
+            wav = await generate_edge_speech(text, lang=("hi" if lang.startswith("hi") else "en"))
+            if not _wav_is_silence(wav):
+                logger.debug("Edge Neural TTS (cloud): {} chars → {} bytes WAV", len(text), len(wav))
+                return wav
+            raise RuntimeError("Edge TTS returned silence")
+        except Exception as e:
+            logger.error("Cloud TTS failed (no local fallback in cloud mode): {}", e)
+            return _silence_wav(0.5)
     if engine in ("auto", "edge") and not edge_is_blocked():
         try:
             wav = await generate_edge_speech(text, lang=("hi" if lang.startswith("hi") else "en"))

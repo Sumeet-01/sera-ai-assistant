@@ -10,16 +10,16 @@ import {
   Platform,
   ActivityIndicator
 } from 'react-native';
-import { useSeraSocket } from './src/hooks/useSeraSocket';
+import { useDonnaSocket } from './src/hooks/useDonnaSocket';
 import { Audio } from 'expo-av';
 
 // Backend base URL. Default localhost works in a simulator (shares the
 // Mac's network). On a physical phone set EXPO_PUBLIC_API_URL in
 // mobile/.env to your Mac's LAN address, e.g. http://192.168.1.42:8000
-// (see mobile/.env.example). Optional EXPO_PUBLIC_SERA_API_TOKEN is
-// sent when the backend requires SERA_API_TOKEN auth.
+// (see mobile/.env.example). Optional EXPO_PUBLIC_DONNA_API_TOKEN is
+// sent when the backend requires DONNA_API_TOKEN auth.
 const API_URL = process.env.EXPO_PUBLIC_API_URL || "http://localhost:8000";
-const API_TOKEN = process.env.EXPO_PUBLIC_SERA_API_TOKEN || "";
+const API_TOKEN = process.env.EXPO_PUBLIC_DONNA_API_TOKEN || "";
 // Single local user — shares memory/sessions with the web app.
 const DEV_USER_ID = "00000000-0000-0000-0000-000000000001";
 const WS_URL = API_URL.replace(/^http/, "ws") + `/ws/${DEV_USER_ID}`
@@ -38,7 +38,7 @@ export default function App() {
   const recordingRef = useRef<Audio.Recording | null>(null);
   const sessionIdRef = useRef(makeSessionId());
 
-  const { messages, isConnected, isTyping, sendMessage } = useSeraSocket(WS_URL, sessionIdRef.current);
+  const { messages, isConnected, isTyping, sendMessage } = useDonnaSocket(WS_URL, sessionIdRef.current);
 
   const handleSend = () => {
     if (inputText.trim()) {
@@ -115,7 +115,7 @@ export default function App() {
       <View className="pt-14 pb-4 px-6 border-b border-white/10 flex-row items-center justify-between">
         <View className="flex-row items-center">
           <View className={`w-2 h-2 rounded-full mr-2 ${isConnected ? 'bg-green-500' : 'bg-red-500'}`} />
-          <Text className="text-white text-lg font-semibold tracking-tight">S.E.R.A.</Text>
+          <Text className="text-white text-lg font-semibold tracking-tight">Donna</Text>
         </View>
         <View className="w-8 h-8 rounded-full bg-white/10 items-center justify-center">
           {/* Menu icon placeholder */}
@@ -171,7 +171,7 @@ export default function App() {
           
           <TextInput
             className="flex-1 text-white text-base max-h-32 min-h-[44px] px-2 py-3"
-            placeholder="Message S.E.R.A..."
+            placeholder="Message Donna.."
             placeholderTextColor="#555"
             multiline
             value={inputText}

@@ -1,8 +1,8 @@
-# S.E.R.A. OS — GPU Upgrade Path
+# Donna OS — GPU Upgrade Path
 
 ## Overview
 
-The S.E.R.A. OS Local-First architecture runs all AI inference locally via Ollama. While the Apple Silicon (M-series) chips are highly capable of running 7B-parameter models (`qwen2.5:7b`), scaling up to larger models (e.g., 30B+ parameters) or running multiple concurrent intensive tasks (e.g., simultaneous STT + Vision + LLM reasoning) may require dedicated GPU horsepower.
+The Donna OS Local-First architecture runs all AI inference locally via Ollama. While the Apple Silicon (M-series) chips are highly capable of running 7B-parameter models (`qwen2.5:7b`), scaling up to larger models (e.g., 30B+ parameters) or running multiple concurrent intensive tasks (e.g., simultaneous STT + Vision + LLM reasoning) may require dedicated GPU horsepower.
 
 This document outlines the upgrade path for moving the **Inference Layer** to a remote GPU server while keeping the **Execution Layer** and **Data Layer** safely on your local machine.
 
@@ -60,7 +60,7 @@ docker exec -it ollama ollama pull qwen2.5:14b
 docker exec -it ollama ollama pull deepseek-coder:33b
 ```
 
-## Step 4: Update Local S.E.R.A. Config
+## Step 4: Update Local Donna Config
 
 On your local machine, update `.env`:
 

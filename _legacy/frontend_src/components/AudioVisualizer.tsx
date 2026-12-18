@@ -1,6 +1,6 @@
 "use client";
 /**
- * S.E.R.A — Audio Visualizer
+ * Donna — Audio Visualizer
  * Real-time waveform bar visualiser driven by the LipSync AnalyserNode.
  */
 

@@ -1,5 +1,5 @@
 """
-S.E.R.A. OS — Thermal Safety Monitor
+Donna OS — Thermal Safety Monitor
 MacBook Air M5 (fanless) — critical for sustained inference.
 
 Uses powermetrics (macOS) to read CPU die temperature.

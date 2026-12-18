@@ -12,7 +12,7 @@ export default function GlobalError({
   return (
     <html lang="en">
       <body style={{ background: "#0a0a14", color: "#ff4444", padding: 40, fontFamily: "monospace" }}>
-        <h1 style={{ color: "#00f5ff" }}>S.E.R.A — Global Error</h1>
+        <h1 style={{ color: "#00f5ff" }}>Donna — Global Error</h1>
         <p style={{ fontSize: 18, marginTop: 16 }}>{error.message}</p>
         <pre style={{ color: "#666", fontSize: 12, marginTop: 16, whiteSpace: "pre-wrap" }}>
           {error.stack}

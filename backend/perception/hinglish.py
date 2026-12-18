@@ -98,7 +98,7 @@ _WORDS: dict[str, str] = {
     "thoda": "थोड़ा", "thora": "थोड़ा", "bahot": "बहुत", "bohot": "बहुत",
     "aajkal": "आजकल", "wagera": "वगैरह", "wagarah": "वगैरह", "etc": "आदि",
     # names / assistant vocab
-    "sumeet": "सुमीत", "sumit": "सुमीत", "donna": "डोना", "sera": "सेरा",
+    "sumeet": "सुमीत", "sumit": "सुमीत", "donna": "डोना", "donna": "सेरा",
     "assistant": "असिस्टेंट", "personal": "पर्सनल", "personal": "पर्सनल",
     "sir": "सर", "madam": "मैडम", "maam": "मैम", "bhai": "भाई", "didi": "दीदी",
     "dost": "दोस्त", "yaar": "यार", "beta": "बेटा", "beta": "बेटा",

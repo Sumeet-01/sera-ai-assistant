@@ -1,5 +1,5 @@
 """
-S.E.R.A — First-time Setup & Model Download Script
+Donna — First-time Setup & Model Download Script
 Run once after installing requirements to pull all needed AI models.
 """
 
@@ -19,7 +19,7 @@ def run(cmd: str) -> None:
 
 def main():
     print("=" * 60)
-    print("  S.E.R.A — Setup Script")
+    print("  Donna — Setup Script")
     print("=" * 60)
 
     # 1. Copy .env

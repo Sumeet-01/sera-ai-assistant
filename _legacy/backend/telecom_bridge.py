@@ -1,5 +1,5 @@
 """
-S.E.R.A — Telecom Bridge
+Donna — Telecom Bridge
 Handles SMS and call interception via Android gateway phone.
 
 SMS flow  : Android (Termux SMS-Gate) → POST /telecom/sms  → LLM → reply via ADB

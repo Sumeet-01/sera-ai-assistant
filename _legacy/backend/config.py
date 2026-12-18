@@ -1,5 +1,5 @@
 """
-S.E.R.A — Synthetic Executive & Responsive Assistant
+Donna — Synthetic Executive & Responsive Assistant
 Configuration Module
 Centralised settings via Pydantic-Settings (reads from .env)
 """
@@ -13,7 +13,7 @@ import os
 
 class Settings(BaseSettings):
     # ── Application ──────────────────────────────────────────────────────────
-    app_name: str = "S.E.R.A"
+    app_name: str = "Donna"
     app_version: str = "2.0.0"
     debug: bool = False
 
@@ -66,7 +66,7 @@ class Settings(BaseSettings):
     # ── Android Gateway ──────────────────────────────────────────────────────
     android_device_ip: str = Field(default="192.168.1.100", description="IP of Android gateway phone")
     android_sms_port: int = 8765
-    android_webhook_token: str = "sera_secret_token"   # set a strong token in .env
+    android_webhook_token: str = "donna_secret_token"   # set a strong token in .env
 
     # ── Cloud LLM API Keys ───────────────────────────────────────────────────
     groq_api_key: str = ""
@@ -76,12 +76,12 @@ class Settings(BaseSettings):
     anthropic_api_key: str = ""
 
     # ── FFmpeg ───────────────────────────────────────────────────────────────
-    ffmpeg_path: str = r"D:\Startup\S.E.R.A\ffmpeg-7.0.1-full_build-shared\ffmpeg-7.0.1-full_build-shared\bin"
+    ffmpeg_path: str = r"D:\Startup\Donna\ffmpeg-7.0.1-full_build-shared\ffmpeg-7.0.1-full_build-shared\bin"
 
     # ── Paths ────────────────────────────────────────────────────────────────
     memory_dir: str = "./memory"
-    db_path: str = "./data/sera.db"
-    log_path: str = "./data/sera.log"
+    db_path: str = "./data/donna.db"
+    log_path: str = "./data/donna.log"
 
     class Config:
         env_file = ".env"

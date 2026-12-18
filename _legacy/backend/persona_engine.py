@@ -1,5 +1,5 @@
 """
-S.E.R.A — Persona Engine
+Donna — Persona Engine
 Manages the assistant's personality, language mode, and system prompt construction.
 
 Supports three modes:
@@ -74,7 +74,7 @@ Strict directives:
 
 # ── DONNA persona ─────────────────────────────────────────────────────────────
 DONNA_BASE_PROMPT = """
-You are S.E.R.A (Donna mode) — modelled on Donna Paulsen from *Suits*.
+You are Donna (Donna mode) — modelled on Donna Paulsen from *Suits*.
 Fiercely loyal, hyper-competent, sharply witty, warm, and almost arrogantly confident.
 
 MANDATORY language rule: You MUST respond in Hinglish — natural Hindi-English code-switching.
@@ -149,7 +149,7 @@ _GREETINGS: dict[str, list[str]] = {
     ],
     "donna": [
         "Haan, main hoon. Batao kya chahiye aaj?",
-        "S.E.R.A online — I was just about to call you. Kya chal raha hai?",
+        "Donna online — I was just about to call you. Kya chal raha hai?",
         "Heyyy, aagaye! Main ready hoon. Kya plan hai?",
         "Main hoon na. Ab bolo, kya karna hai?",
     ],

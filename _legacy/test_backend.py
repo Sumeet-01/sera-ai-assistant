@@ -1,5 +1,5 @@
 """
-S.E.R.A Backend Comprehensive Test Suite
+Donna Backend Comprehensive Test Suite
 Tests: JARVIS/EDITH/DONNA × English/Hindi/Hinglish + greeting + voice switch
 """
 import asyncio
@@ -328,7 +328,7 @@ async def test_tts_endpoint(client):
 
 
 async def main():
-    print(f"\n{HEAD}S.E.R.A BACKEND TEST SUITE{END}")
+    print(f"\n{HEAD}Donna BACKEND TEST SUITE{END}")
     print(f"{HEAD}{'='*60}{END}\n")
 
     async with httpx.AsyncClient(timeout=120) as client:

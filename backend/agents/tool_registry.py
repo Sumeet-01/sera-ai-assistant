@@ -1,5 +1,5 @@
 """
-S.E.R.A. OS — Tool Registry
+Donna OS — Tool Registry
 Centralized registry of agent tools with schemas, risk levels,
 timeouts, and execution functions.
 
@@ -207,7 +207,7 @@ async def _analyze_screen(args: dict, user_id: str) -> Any:
 async def _screenshot(args: dict, user_id: str) -> Any:
     from backend.automation.desktop import get_desktop
     desktop = get_desktop()
-    path = args.get("path", "/tmp/sera_screenshot.png")
+    path = args.get("path", "/tmp/donna_screenshot.png")
     await desktop.screenshot(path)
     return f"Screenshot saved to {path}"
 

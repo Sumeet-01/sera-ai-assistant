@@ -1,5 +1,5 @@
 """
-S.E.R.A. OS — Structured Logging
+Donna OS — Structured Logging
 JSON-formatted logging with request ID tracking.
 """
 

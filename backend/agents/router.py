@@ -1,7 +1,7 @@
 """
-S.E.R.A. OS — Intent Router
+Donna OS — Intent Router
 Classifies user intent and routes to the appropriate model/pipeline.
-Aligned with sera_agent.classify_intent categories.
+Aligned with donna_agent.classify_intent categories.
 """
 
 from __future__ import annotations

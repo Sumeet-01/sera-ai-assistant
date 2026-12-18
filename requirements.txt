@@ -1,4 +1,4 @@
-# S.E.R.A. — single source of truth for Python dependencies.
+# Donna — single source of truth for Python dependencies.
 # The lean local-first stack lives in backend/requirements.txt;
 # this root file just forwards to it so `pip install -r requirements.txt`
 # from the repo root keeps working.

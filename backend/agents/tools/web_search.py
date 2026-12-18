@@ -1,5 +1,5 @@
 """
-S.E.R.A. OS — Web Search Tool
+Donna OS — Web Search Tool
 Graceful fallback chain: Tavily → DuckDuckGo.
 Returns structured JSON results.
 """

@@ -1,5 +1,5 @@
 /**
- * S.E.R.A — WebSocket Client
+ * Donna — WebSocket Client
  * Persistent, auto-reconnecting WebSocket connection to the Python backend.
  * Dispatches typed events to registered listeners.
  */
@@ -18,7 +18,7 @@ type EventType =
 
 type Listener = (data: unknown) => void;
 
-class SeraWSClient {
+class DonnaWSClient {
   private ws: WebSocket | null = null;
   private sessionId: string;
   private url: string;
@@ -37,7 +37,7 @@ class SeraWSClient {
     this.ws.binaryType = "arraybuffer";
 
     this.ws.onopen = () => {
-      console.info("[S.E.R.A WS] Connected", this.sessionId);
+      console.info("[Donna WS] Connected", this.sessionId);
       this.reconnectDelay = 2000;
     };
 
@@ -53,12 +53,12 @@ class SeraWSClient {
     };
 
     this.ws.onclose = () => {
-      console.warn("[S.E.R.A WS] Disconnected — reconnecting in", this.reconnectDelay, "ms");
+      console.warn("[Donna WS] Disconnected — reconnecting in", this.reconnectDelay, "ms");
       this.scheduleReconnect();
     };
 
     this.ws.onerror = (e) => {
-      console.error("[S.E.R.A WS] Error", e);
+      console.error("[Donna WS] Error", e);
     };
   }
 
@@ -102,21 +102,21 @@ class SeraWSClient {
 }
 
 // Singleton — one connection per browser tab
-let _client: SeraWSClient | null = null;
+let _client: DonnaWSClient | null = null;
 
-export function getWSClient(sessionId?: string): SeraWSClient {
+export function getWSClient(sessionId?: string): DonnaWSClient {
   // Guard: WebSocket is browser-only — never run on the server
   if (typeof window === "undefined") {
     // Return a no-op stub during SSR so hooks can still call getWSClient safely
-    return new SeraWSClient(sessionId || "ssr_session", "ws://localhost:8000");
+    return new DonnaWSClient(sessionId || "ssr_session", "ws://localhost:8000");
   }
   if (!_client) {
     const id = sessionId || `session_${Math.random().toString(36).slice(2)}`;
-    _client = new SeraWSClient(id);
+    _client = new DonnaWSClient(id);
     _client.connect();
   }
   return _client;
 }
 
 export type { EventType, Listener };
-export { SeraWSClient };
+export { DonnaWSClient };

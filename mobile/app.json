@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "S.E.R.A.",
+    "name": "Donna",
     "slug": "mobile",
     "version": "3.2.0",
     "orientation": "portrait",
@@ -14,13 +14,13 @@
     },
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.sera.mobile",
+      "bundleIdentifier": "com.donna.mobile",
       "infoPlist": {
-        "NSMicrophoneUsageDescription": "S.E.R.A. uses the microphone to transcribe your voice messages locally on your own machine."
+        "NSMicrophoneUsageDescription": "Donna uses the microphone to transcribe your voice messages locally on your own machine."
       }
     },
     "android": {
-      "package": "com.sera.mobile",
+      "package": "com.donna.mobile",
       "permissions": ["android.permission.RECORD_AUDIO"],
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",

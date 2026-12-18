@@ -1,5 +1,5 @@
 """
-S.E.R.A. OS — Memory Routes
+Donna OS — Memory Routes
 CRUD endpoints for semantic memory facts.
 
 Persistence mirrors the agent path: facts live in local PostgreSQL
@@ -77,7 +77,7 @@ async def create_fact(
     db = await get_db()
     try:
         user_uuid = parse_uuid(user["id"])
-        await ensure_profile(db, user_uuid, user.get("email", "dev@sera.local"))
+        await ensure_profile(db, user_uuid, user.get("email", "dev@donna.local"))
         row_data = {
             "user_id": user_uuid,
             "category": fact.category,

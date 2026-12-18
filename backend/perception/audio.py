@@ -1,5 +1,5 @@
 """
-S.E.R.A. OS — Audio Perception
+Donna OS — Audio Perception
 Local-first transcription via faster-whisper (backend/perception/voice.py).
 OpenAI Whisper API is an optional fallback if configured.
 """

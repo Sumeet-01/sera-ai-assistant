@@ -1,5 +1,5 @@
 """
-S.E.R.A. OS — Health Check Route
+Donna OS — Health Check Route
 Reports status of all local services + optional cloud.
 """
 
@@ -106,6 +106,13 @@ async def health_check():
         "embedding": settings.model_embedding,
     }
 
+    # Privacy-aware latency aggregates (counts/percentiles only)
+    try:
+        from backend.core.perf import get_perf
+        status["perf"] = get_perf().snapshot()
+    except Exception:
+        status["perf"] = {}
+
     # Thermal status — critical for fanless M5 MacBook Air
     try:
         from backend.core.thermal import get_thermal_monitor
@@ -116,3 +123,10 @@ async def health_check():
         status["thermal"] = {"state": "unknown", "error": str(e)[:100]}
 
     return status
+
+
+@router.get("/health/perf")
+async def perf_snapshot():
+    """Latency aggregates (p50/p95/p99) — counts only, no content (§57)."""
+    from backend.core.perf import get_perf
+    return {"perf": get_perf().snapshot()}

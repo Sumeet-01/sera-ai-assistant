@@ -1,6 +1,6 @@
 "use client";
 /**
- * S.E.R.A — Holographic HUD
+ * Donna — Holographic HUD
  * Glassmorphic overlay panels with real-time system telemetry, health metrics,
  * live transcription, and SVG liquid-glass filter.
  */
@@ -64,7 +64,7 @@ function GlassPanel({
 
 function Label({ children }: { children: React.ReactNode }) {
   return (
-    <span className="text-[9px] font-mono uppercase tracking-widest text-sera-cyan opacity-60">
+    <span className="text-[9px] font-mono uppercase tracking-widest text-donna-cyan opacity-60">
       {children}
     </span>
   );
@@ -84,14 +84,14 @@ function SystemPanel({ voice }: { voice: string }) {
     return () => clearInterval(id);
   }, []);
 
-  const voiceColour = voice === "jarvis" ? "text-blue-400" : voice === "edith" ? "text-pink-400" : "text-sera-cyan";
+  const voiceColour = voice === "jarvis" ? "text-blue-400" : voice === "edith" ? "text-pink-400" : "text-donna-cyan";
   const voiceLabel  = voice === "jarvis" ? "J.A.R.V.I.S" : voice === "edith" ? "E.D.I.T.H" : "DONNA";
 
   return (
     <GlassPanel className="w-52" delay={0.05}>
       {/* Title */}
       <div className={`font-orbi text-xs font-bold mb-3 glow-text-sm ${voiceColour}`}>
-        S.E.R.A · {voiceLabel}
+        Donna · {voiceLabel}
       </div>
 
       {metrics ? (
@@ -141,7 +141,7 @@ function HealthPanel({ health }: { health: HealthData }) {
   };
   return (
     <GlassPanel className="w-52" delay={0.1}>
-      <div className="font-orbi text-xs font-bold mb-3 glow-text-sm text-sera-cyan">BIOMETRICS</div>
+      <div className="font-orbi text-xs font-bold mb-3 glow-text-sm text-donna-cyan">BIOMETRICS</div>
 
       <div className="space-y-2">
         {/* Emotion */}
@@ -217,7 +217,7 @@ function TranscriptionPanel({
             {[...Array(5)].map((_, i) => (
               <span
                 key={i}
-                className="inline-block w-0.5 bg-sera-cyan rounded-full animate-wave"
+                className="inline-block w-0.5 bg-donna-cyan rounded-full animate-wave"
                 style={{ height: `${8 + i * 3}px`, animationDelay: `${i * 0.1}s` }}
               />
             ))}
@@ -228,7 +228,7 @@ function TranscriptionPanel({
             {[0, 1, 2].map((i) => (
               <span
                 key={i}
-                className="w-1 h-1 rounded-full bg-sera-cyan animate-bounce"
+                className="w-1 h-1 rounded-full bg-donna-cyan animate-bounce"
                 style={{ animationDelay: `${i * 0.15}s` }}
               />
             ))}
@@ -243,7 +243,7 @@ function TranscriptionPanel({
               key="stream"
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
-              className="text-sera-cyan"
+              className="text-donna-cyan"
             >
               {streamBuffer}▋
             </motion.span>

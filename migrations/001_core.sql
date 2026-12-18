@@ -1,6 +1,12 @@
 -- ═══════════════════════════════════════════════════════════════════════════════
--- S.E.R.A. OS — Local PostgreSQL Schema
--- Standalone (no Supabase auth dependency)
+-- DONNA OS — 001 Core schema (canonical, local PostgreSQL)
+--
+-- Consolidated from the former infrastructure/supabase/migrations/001_local.sql
+-- (the schema docker-compose actually used). Idempotent: safe to re-run.
+-- The Supabase-cloud variant lives alongside as
+-- supabase-variant-001_initial.sql.txt (NOT executed locally).
+--
+-- Apply order: 001_core.sql → 002_memory_layers.sql
 -- ═══════════════════════════════════════════════════════════════════════════════
 
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
@@ -40,7 +46,7 @@ CREATE TABLE IF NOT EXISTS messages (
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
--- Semantic memory facts
+-- Semantic memory facts (structured fields arrive in 002)
 CREATE TABLE IF NOT EXISTS memory_facts (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
   user_id UUID REFERENCES profiles(id) ON DELETE CASCADE,
@@ -100,14 +106,16 @@ CREATE INDEX IF NOT EXISTS idx_sessions_updated_at ON sessions(updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_messages_session_id ON messages(session_id);
 CREATE INDEX IF NOT EXISTS idx_messages_user_id ON messages(user_id);
 CREATE INDEX IF NOT EXISTS idx_messages_created_at ON messages(created_at);
+CREATE INDEX IF NOT EXISTS idx_messages_user_created ON messages(user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_memory_facts_user_id ON memory_facts(user_id);
 CREATE INDEX IF NOT EXISTS idx_memory_facts_category ON memory_facts(category);
+CREATE INDEX IF NOT EXISTS idx_memory_facts_user_created ON memory_facts(user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_tasks_user_id ON tasks(user_id);
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
 CREATE INDEX IF NOT EXISTS idx_execution_logs_user_id ON execution_logs(user_id);
 CREATE INDEX IF NOT EXISTS idx_execution_logs_task_id ON execution_logs(task_id);
 
--- Updated_at trigger
+-- Updated_at trigger (idempotent replacement form)
 CREATE OR REPLACE FUNCTION update_updated_at()
 RETURNS TRIGGER AS $$
 BEGIN
@@ -116,11 +124,11 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
-CREATE TRIGGER profiles_updated_at BEFORE UPDATE ON profiles FOR EACH ROW EXECUTE FUNCTION update_updated_at();
-CREATE TRIGGER sessions_updated_at BEFORE UPDATE ON sessions FOR EACH ROW EXECUTE FUNCTION update_updated_at();
-CREATE TRIGGER tasks_updated_at BEFORE UPDATE ON tasks FOR EACH ROW EXECUTE FUNCTION update_updated_at();
+CREATE OR REPLACE TRIGGER profiles_updated_at BEFORE UPDATE ON profiles FOR EACH ROW EXECUTE FUNCTION update_updated_at();
+CREATE OR REPLACE TRIGGER sessions_updated_at BEFORE UPDATE ON sessions FOR EACH ROW EXECUTE FUNCTION update_updated_at();
+CREATE OR REPLACE TRIGGER tasks_updated_at BEFORE UPDATE ON tasks FOR EACH ROW EXECUTE FUNCTION update_updated_at();
 
--- Insert default dev user
+-- Default dev/local operator profile (idempotent)
 INSERT INTO profiles (id, display_name, email, preferences) VALUES
   ('00000000-0000-0000-0000-000000000001', 'Sumeet', 'dev@sera.local', '{}')
 ON CONFLICT (id) DO NOTHING;

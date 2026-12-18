@@ -1,5 +1,5 @@
 """
-S.E.R.A. OS — SentiCore  (Phase 5C)
+Donna OS — SentiCore  (Phase 5C)
 Lightweight emotional context classifier for avatar expression.
 
 ─── Design Principles ───────────────────────────────────────────────────────
@@ -52,12 +52,18 @@ _TRIGGERS: dict[EmotionLabel, list[str]] = {
         "love it", "fantastic", "amazing", "success", "done!",
         "celebrate", "nice", "brilliant", "well done", "cheers",
         "happy", "delighted", "glad", "exciting", "outstanding",
+        # Hinglish (DONNA's replies are Hinglish — English-only banks
+        # left the avatar neutral through most conversations).
+        "bahut badhiya", "kya baat hai", "shabaash", "mubarak",
+        "shandar", "kaam ho gaya", "maza aa gaya", "badhaai",
     ],
     "WARM": [
         "thank", "appreciate", "feel", "understand", "here for you",
         "care", "support", "help you", "you're", "you are",
         "personal", "friend", "comfort", "heart", "kind",
         "empathy", "hope you", "how are you", "missing",
+        "samajh sakti hoon", "main yahan hoon", "theek ho jayega",
+        "apna khayal", "tum akeli nahi", "tum akele nahi",
     ],
     "CONCERN": [
         "sorry", "apologi", "unfortunate", "error", "fail",
@@ -65,6 +71,11 @@ _TRIGGERS: dict[EmotionLabel, list[str]] = {
         "warning", "careful", "caution", "concern", "trouble",
         "cannot", "can't", "unable", "lost", "uncertain",
         "incorrect", "mistake", "bad", "critical",
+        # Hinglish distress/risk signals. Deliberately specific —
+        # bare 'ho gaya' would misfire on 'galat ho gaya' talk.
+        "pareshani", "pareshan", "takleef", "dukh ho raha",
+        "mushkil hai", "samajh nahi aa raha", "chinta ho rahi",
+        "galat ho gaya", "bigad gaya", "khatra hai",
     ],
     "FOCUSED": [
         "analyz", "calculat", "process", "optimiz", "execut",
@@ -72,12 +83,14 @@ _TRIGGERS: dict[EmotionLabel, list[str]] = {
         "debug", "error log", "configure", "architecture", "pipeline",
         "database", "query", "function", "class", "module",
         "performance", "benchmark", "precision",
+        "verify kar liya", "check kar liya", "audit kar",
     ],
     "THINKING": [
         "interesting", "curious", "wonder", "perhaps", "maybe",
         "consider", "reflect", "philosophi", "explore", "contemplate",
         "ponder", "hypothes", "imagine", "what if", "how does",
         "could be", "uncertain", "unclear", "complex", "nuanced",
+        "dekhte hain", "sochna padega", "kya hoga agar", "samjho toh",
     ],
     "NEUTRAL": [],  # Matched by exclusion — lowest score wins neutral
 }
@@ -154,7 +167,7 @@ def _pick_winner(scores: dict[str, float]) -> EmotionLabel:
 
 class SentiCore:
     """
-    Emotional context classifier for S.E.R.A.'s avatar expression system.
+    Emotional context classifier for Donna's avatar expression system.
 
     Usage (one instance per session, or shared singleton):
         senti = SentiCore()
@@ -180,7 +193,7 @@ class SentiCore:
 
         Analyses:
           1. User message — what emotional context is the user in?
-          2. Agent response — what is S.E.R.A. expressing?
+          2. Agent response — what is Donna expressing?
           3. Conversation history — blend with previous turn's scores.
 
         Returns: the dominant EmotionLabel for this turn.
@@ -191,12 +204,12 @@ class SentiCore:
         # Fresh scores for this turn (start from decayed previous scores)
         scores: dict[str, float] = dict(ctx.prev_scores)
 
-        # Score user message (half weight — it's the human's emotion, not SERA's)
+        # Score user message (half weight — it's the human's emotion, not DONNA's)
         _score_text(user_message, scores)
         # Scale user scores down so they influence but don't dominate
         scores = {k: v * 0.6 for k, v in scores.items()}
 
-        # Score agent response (full weight — this is what SERA is expressing)
+        # Score agent response (full weight — this is what DONNA is expressing)
         _score_text(agent_response, scores)
 
         # Pick winner

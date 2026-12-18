@@ -1,5 +1,5 @@
 """
-S.E.R.A. OS — Google Gemini client (primary brain when GEMINI_API_KEY set)
+Donna OS — Google Gemini client (primary brain when GEMINI_API_KEY set)
 
 Implements the same interface as backend.core.ollama_client.OllamaClient
 (chat / chat_stream / generate / embed / is_healthy / list_models / close)

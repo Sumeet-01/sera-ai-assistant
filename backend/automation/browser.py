@@ -1,5 +1,5 @@
 """
-S.E.R.A. OS — Browser Automation
+Donna OS — Browser Automation
 Playwright-based browser automation with safety controls.
 """
 
@@ -54,7 +54,7 @@ class BrowserAutomation:
         except Exception as e:
             return f"Navigation error: {e}"
 
-    async def screenshot(self, path: str = "/tmp/sera_screenshot.png") -> str:
+    async def screenshot(self, path: str = "/tmp/donna_screenshot.png") -> str:
         """Take a screenshot of current page."""
         if not self._available or not self._page:
             return "Browser not available."

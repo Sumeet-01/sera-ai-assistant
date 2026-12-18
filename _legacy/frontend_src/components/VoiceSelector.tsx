@@ -1,6 +1,6 @@
 "use client";
 /**
- * S.E.R.A — Voice Selector
+ * Donna — Voice Selector
  * Animated selector to switch between JARVIS, EDITH, and Donna voice profiles.
  */
 
@@ -47,7 +47,7 @@ export default function VoiceSelector({ current, onChange }: VoiceSelectorProps)
 
   return (
     <div className="glass p-3 w-52">
-      <div className="text-[9px] font-mono uppercase tracking-widest text-sera-cyan opacity-60 mb-2">
+      <div className="text-[9px] font-mono uppercase tracking-widest text-donna-cyan opacity-60 mb-2">
         VOICE PROFILE
       </div>
       <div className="flex flex-col gap-1.5">

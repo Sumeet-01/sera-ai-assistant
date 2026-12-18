@@ -20,7 +20,7 @@ export default function Error({
         overflow: "auto",
       }}
     >
-      <h1 style={{ color: "#00f5ff", marginBottom: 16 }}>S.E.R.A — Page Error</h1>
+      <h1 style={{ color: "#00f5ff", marginBottom: 16 }}>Donna — Page Error</h1>
       <p style={{ fontSize: 18 }}>{error.message}</p>
       <pre style={{ color: "#666", fontSize: 12, marginTop: 16, whiteSpace: "pre-wrap" }}>
         {error.stack}

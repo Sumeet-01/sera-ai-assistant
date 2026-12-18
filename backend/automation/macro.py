@@ -1,5 +1,5 @@
 """
-S.E.R.A. OS — Macro Learning & Workflow Compilation
+Donna OS — Macro Learning & Workflow Compilation
 Compiles natural language into reusable Python automation scripts.
 All execution is gated through the safety manager.
 """

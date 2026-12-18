@@ -1,5 +1,5 @@
 {
-  "name": "sera-os-frontend",
+  "name": "donna-os-frontend",
   "version": "3.2.0",
   "private": true,
   "scripts": {
@@ -9,9 +9,7 @@
     "lint": "next lint"
   },
   "dependencies": {
-    "@react-three/drei": "^9.114.3",
-    "@react-three/fiber": "^8.17.10",
-    "@types/three": "^0.169.0",
+    "@vladmandic/face-api": "^1.7.15",
     "clsx": "^2.1.1",
     "framer-motion": "^11.11.0",
     "lucide-react": "^0.414.0",
@@ -19,7 +17,6 @@
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-markdown": "^9.0.0",
-    "three": "^0.169.0",
     "zustand": "^5.0.13"
   },
   "devDependencies": {

@@ -1,5 +1,5 @@
 """
-S.E.R.A. OS — Safety System
+Donna OS — Safety System
 Permission management, execution approval, rollback checkpoints, and risk assessment.
 """
 
@@ -20,7 +20,7 @@ from loguru import logger
 # gates (terminal, macro, system_control) check this instead of
 # re-prompting for an approval that was already granted.
 approval_bypass_var: contextvars.ContextVar[bool] = contextvars.ContextVar(
-    "sera_approval_bypass", default=False
+    "donna_approval_bypass", default=False
 )
 
 

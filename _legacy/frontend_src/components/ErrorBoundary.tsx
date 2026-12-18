@@ -20,7 +20,7 @@ export default class ErrorBoundary extends React.Component<
   }
 
   componentDidCatch(error: Error, info: React.ErrorInfo) {
-    console.error("[S.E.R.A ErrorBoundary]", error, info.componentStack);
+    console.error("[Donna ErrorBoundary]", error, info.componentStack);
   }
 
   render() {
@@ -38,7 +38,7 @@ export default class ErrorBoundary extends React.Component<
           }}
         >
           <h1 style={{ color: "#00f5ff", marginBottom: 16 }}>
-            S.E.R.A — Runtime Error
+            Donna — Runtime Error
           </h1>
           <p style={{ color: "#ff6666", fontSize: 18, marginBottom: 8 }}>
             {this.state.error?.message}

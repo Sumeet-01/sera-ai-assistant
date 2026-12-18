@@ -76,7 +76,7 @@ def main():
         python_exec = sys.executable
     print("Installing backend requirements...")
     run_command([python_exec, "-m", "pip", "install", "-r", "requirements.txt"], cwd=backend_dir)
-    backend_port = int(os.getenv("SERA_BACKEND_PORT", "8000"))
+    backend_port = int(os.getenv("DONNA_BACKEND_PORT", "8000"))
     backend_url = f"http://localhost:{backend_port}"
     health_url = f"{backend_url}/health"
     if port_has_listener(backend_port):
@@ -85,13 +85,13 @@ def main():
         else:
             print(
                 f"Port {backend_port} is in use but backend is not responding. "
-                "Stop the process using that port or set SERA_BACKEND_PORT."
+                "Stop the process using that port or set DONNA_BACKEND_PORT."
             )
             sys.exit(1)
     else:
         # Loopback by default (single-user local app). Override with
-        # SERA_BACKEND_HOST=0.0.0.0 only together with SERA_API_TOKEN.
-        backend_host = os.getenv("SERA_BACKEND_HOST", "127.0.0.1")
+        # DONNA_BACKEND_HOST=0.0.0.0 only together with DONNA_API_TOKEN.
+        backend_host = os.getenv("DONNA_BACKEND_HOST", "127.0.0.1")
         print(f"Starting backend server (uvicorn backend.main:app) on {backend_host}:{backend_port}...")
         run_command(
             [
@@ -121,9 +121,9 @@ def main():
     for port in preferred_frontend_ports:
         if port_has_listener(port):
             try:
-                # Try to check if it's already S.E.R.A.
+                # Try to check if it's already Donna
                 text = http_get_text(f"http://localhost:{port}", timeout=2)
-                if "S.E.R.A" in text or "sera" in text.lower():
+                if "Donna" in text or "donna" in text.lower():
                     print(f"Frontend already running at http://localhost:{port}.")
                     frontend_port = port
                     break

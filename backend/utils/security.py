@@ -1,5 +1,5 @@
 """
-S.E.R.A. OS — Security Utilities
+Donna OS — Security Utilities
 Input validation, sanitization, and prompt injection detection.
 """
 

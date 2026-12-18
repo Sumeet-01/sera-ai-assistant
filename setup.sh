@@ -1,6 +1,6 @@
 #!/bin/bash
 # ═══════════════════════════════════════════════════════════════════════════════
-# S.E.R.A. OS — One-Click Setup Script
+# Donna OS — One-Click Setup Script
 # Installs all local dependencies: Ollama, models, Docker, Python venv, Node.js
 # ═══════════════════════════════════════════════════════════════════════════════
 
@@ -8,7 +8,7 @@ set -e
 
 echo ""
 echo "═══════════════════════════════════════════════════════════════════"
-echo "  S.E.R.A. OS — Local-First Setup"
+echo "  Donna OS — Local-First Setup"
 echo "  Sovereign AI Operating System"
 echo "═══════════════════════════════════════════════════════════════════"
 echo ""
@@ -135,7 +135,7 @@ fi
 # ── Summary ──────────────────────────────────────────────────────────────────
 echo ""
 echo "═══════════════════════════════════════════════════════════════════"
-echo "  ✅ S.E.R.A. OS Setup Complete!"
+echo "  ✅ Donna OS Setup Complete!"
 echo "═══════════════════════════════════════════════════════════════════"
 echo ""
 echo "  Start the system:"

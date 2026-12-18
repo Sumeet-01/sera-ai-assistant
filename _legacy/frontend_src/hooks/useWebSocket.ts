@@ -1,5 +1,5 @@
 /**
- * S.E.R.A — useWebSocket hook
+ * Donna — useWebSocket hook
  * Manages the singleton WS connection and vends typed event subscriptions.
  */
 
@@ -7,14 +7,14 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import { getWSClient, type EventType } from "@/lib/wsClient";
 
-export interface SeraMessage {
+export interface DonnaMessage {
   role: "user" | "assistant";
   content: string;
 }
 
 export function useWebSocket(sessionId: string) {
   const [connected, setConnected] = useState(false);
-  const [messages, setMessages] = useState<SeraMessage[]>([]);
+  const [messages, setMessages] = useState<DonnaMessage[]>([]);
   const [streamBuffer, setStreamBuffer] = useState("");
   const [isThinking, setIsThinking] = useState(false);
   const [audioB64, setAudioB64] = useState<string | null>(null);

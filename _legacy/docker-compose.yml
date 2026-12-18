@@ -1,7 +1,7 @@
 version: "3.9"
 
 # ┌─────────────────────────────────────────────────────────────────────────┐
-# │  S.E.R.A — Docker Compose                                               │
+# │  Donna — Docker Compose                                               │
 # │  Spins up: Ollama (LLM), SearXNG (search), Redis (task queue)           │
 # │  Usage: docker compose up -d                                             │
 # └─────────────────────────────────────────────────────────────────────────┘
@@ -11,7 +11,7 @@ services:
   # ── Local LLM server (OpenAI-compatible REST API) ─────────────────────────
   ollama:
     image: ollama/ollama:latest
-    container_name: sera-ollama
+    container_name: donna-ollama
     volumes:
       - ollama_data:/root/.ollama
     ports:
@@ -36,10 +36,10 @@ services:
   # ── Privacy-first web search (aggregates 200+ engines, no tracking) ───────
   searxng:
     image: searxng/searxng:latest
-    container_name: sera-searxng
+    container_name: donna-searxng
     environment:
       - SEARXNG_BASE_URL=http://localhost:8080
-      - SEARXNG_SECRET_KEY=sera_searxng_secret_change_me
+      - SEARXNG_SECRET_KEY=donna_searxng_secret_change_me
     ports:
       - "8080:8080"
     volumes:
@@ -49,7 +49,7 @@ services:
   # ── In-memory cache and async task queue ──────────────────────────────────
   redis:
     image: redis:7.4-alpine
-    container_name: sera-redis
+    container_name: donna-redis
     ports:
       - "6379:6379"
     volumes:

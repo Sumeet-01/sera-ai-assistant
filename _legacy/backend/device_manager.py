@@ -1,6 +1,6 @@
 """
-S.E.R.A — Device Manager
-Provides S.E.R.A access to the local machine and connected Android device.
+Donna — Device Manager
+Provides Donna access to the local machine and connected Android device.
 
 Capabilities:
   • System metrics (CPU, RAM, disk, network, battery)
@@ -203,8 +203,8 @@ class ADBBridge:
 
     async def screenshot_device(self) -> str:
         """Capture Android screen, pull to temp file, return base64."""
-        await run_shell(f"adb -s {self.device_ip}:5555 shell screencap -p /sdcard/sera_cap.png")
-        await run_shell(f"adb -s {self.device_ip}:5555 pull /sdcard/sera_cap.png ./data/android_screen.png")
+        await run_shell(f"adb -s {self.device_ip}:5555 shell screencap -p /sdcard/donna_cap.png")
+        await run_shell(f"adb -s {self.device_ip}:5555 pull /sdcard/donna_cap.png ./data/android_screen.png")
         p = Path("./data/android_screen.png")
         if p.exists():
             return base64.b64encode(p.read_bytes()).decode()

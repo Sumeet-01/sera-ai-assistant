@@ -9,7 +9,7 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        sera: {
+        donna: {
           bg: "#000000",
           "bg-light": "#0a0a0a",
           "bg-elevated": "#111111",

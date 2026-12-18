@@ -1,5 +1,5 @@
 """
-S.E.R.A — Memory Manager
+Donna — Memory Manager
 Handles persistent memory using SQLite (async) + local markdown files.
 Stores: conversation history, user preferences, health baselines, task logs.
 """

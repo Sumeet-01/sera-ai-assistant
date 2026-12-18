@@ -1,5 +1,5 @@
 """
-S.E.R.A. OS — Google Drive Sync
+Donna OS — Google Drive Sync
 rclone-based file synchronization for cloud backups.
 """
 
@@ -32,7 +32,7 @@ class GDriveSync:
     """Google Drive synchronization via rclone."""
 
     def __init__(self):
-        self.remote_name = "sera_gdrive"
+        self.remote_name = "donna_gdrive"
         self.remote_path = settings.gdrive_sync_path
         self._rclone_available = False
         self._check_rclone()

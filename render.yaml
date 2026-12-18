@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: sera-backend
+    name: donna-backend
     runtime: python
     plan: free
     buildCommand: pip install -r backend/requirements.txt

@@ -1,5 +1,5 @@
 """
-S.E.R.A. OS — API Middleware
+Donna OS — API Middleware
 Auth verification, CORS, rate limiting, and request ID injection.
 """
 
@@ -29,22 +29,22 @@ async def get_current_user(
     """
     Resolve the current user. Auth modes, in order:
 
-    1. ``SERA_API_TOKEN`` set → require ``Authorization: Bearer <token>``
+    1. ``DONNA_API_TOKEN`` set → require ``Authorization: Bearer <token>``
        (constant-time compare); identity is the single local user.
     2. Supabase configured → verify the Supabase JWT.
     3. Neither → local dev mode: fixed dev user, no credentials.
        Intended for loopback-only use on the owner's machine; set
-       SERA_API_TOKEN before binding beyond 127.0.0.1.
+       DONNA_API_TOKEN before binding beyond 127.0.0.1.
     """
     dev_user = {
         "id": "00000000-0000-0000-0000-000000000001",
-        "email": "dev@sera.local",
+        "email": "dev@donna.local",
         "role": "authenticated",
     }
 
-    if settings.sera_api_token:
+    if settings.donna_api_token:
         if credentials is None or not secrets.compare_digest(
-            credentials.credentials, settings.sera_api_token
+            credentials.credentials, settings.donna_api_token
         ):
             raise HTTPException(status_code=401, detail="Missing or invalid API token")
         return dev_user
@@ -78,6 +78,30 @@ async def get_current_user(
     except jwt.InvalidTokenError as e:
         logger.warning("Invalid JWT: {}", e)
         raise HTTPException(status_code=401, detail="Invalid token")
+
+
+LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost", "testclient"}
+
+
+async def require_local_or_token(request: Request) -> None:
+    """Guard for biometric endpoints (templates, enrollment, heartbeat).
+
+    When DONNA_API_TOKEN is configured, the per-route ``get_current_user``
+    dependency enforces it and this passes. When no token is set (loopback
+    dev mode), biometric routes are reachable only from loopback — so a
+    LAN peer cannot download face templates, enroll their own face, or
+    spoof the owner heartbeat while the backend simply has no credential
+    configured. ("testclient" is Starlette's TestClient host.)
+    """
+    if settings.donna_api_token:
+        return
+    client_host = request.client.host if request.client else ""
+    if client_host in LOOPBACK_HOSTS:
+        return
+    raise HTTPException(
+        status_code=403,
+        detail="Biometric endpoints require loopback access or DONNA_API_TOKEN",
+    )
 
 
 async def get_optional_user(

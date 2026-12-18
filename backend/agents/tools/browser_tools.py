@@ -1,5 +1,5 @@
 """
-S.E.R.A. OS — Browser Automation Tools
+Donna OS — Browser Automation Tools
 Playwright-based server-side browser automation.
 Phase 1: Stub. Full implementation in Phase 2.
 """

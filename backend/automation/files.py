@@ -1,5 +1,5 @@
 """
-S.E.R.A. OS — File Automation
+Donna OS — File Automation
 File search, read, create, and manage operations with safety controls.
 """
 

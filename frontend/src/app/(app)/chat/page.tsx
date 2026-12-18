@@ -1,887 +1,393 @@
 "use client";
 
-import { useState, useRef, useEffect, useCallback } from "react";
-import { motion, AnimatePresence } from "framer-motion";
-import ReactMarkdown from "react-markdown";
-import dynamic from "next/dynamic";
-import { useBehaviorStore } from "@/store/behaviorStore";
-import { MODE_STORAGE_KEY, authHeaders, getApiToken, seraApi } from "@/lib/api";
-import {
-  Send, Mic, Loader2, ShieldAlert, Check, X,
-} from "lucide-react";
-
-// 3D avatar loads client-side only (no SSR for WebGL).
-const AvatarScene = dynamic(() => import("@/components/avatar/AvatarScene"), {
-  ssr: false,
-  loading: () => (
-    <div className="flex h-full w-full items-center justify-center">
-      <div className="h-24 w-24 animate-pulse rounded-full bg-cyan-500/20 blur-xl" />
-    </div>
-  ),
-});
-
-interface Message {
-  id: string;
-  role: "user" | "assistant";
-  content: string;
-  timestamp: number;
-  metadata?: {
-    model?: string;
-    provider?: string;
-    latency_ms?: number;
-    intent?: string;
-    approval_required?: {
-      id: string;
-      action_type: string;
-      risk_level: string;
-      description: string;
-    };
-  };
-}
-
-function emotionToGesture(emotion: string): string {
-  const map: Record<string, string> = {
-    JOY: 'JOY_LIFT',
-    CONCERN: 'CONCERN_LEAN',
-    THINKING: 'THINK_TILT',
-    FOCUSED: 'SPEAK_EMPHASIS',
-    WARM: 'IDLE_NOD',
-  };
-  return map[emotion] ?? 'IDLE_NOD';
-}
+/**
+ * DONNA main screen — one glossy black oval on black. No chat bubbles,
+ * no typing box (Settings → Text fallback is the only exception, OFF
+ * by default), no sidebar. Tap oval = talk, hold oval = push-to-talk,
+ * hold ⌥ = dictate, double-tap ⌥ = talk. Camera owner-lock gates all
+ * voice/agent actions; enrollment happens right here on first run.
+ */
+import { useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
+import { motion, AnimatePresence } from 'framer-motion';
+import { Settings as SettingsIcon, Check, X, ScanFace } from 'lucide-react';
+import DonnaOval from '@/components/oval/DonnaOval';
+import DictationPill from '@/components/oval/DictationPill';
+import { useDonnaVoice } from '@/hooks/useDonnaVoice';
+import { useOwnerLock } from '@/hooks/useOwnerLock';
+import { useBehaviorStore, ownerAllowed } from '@/store/behaviorStore';
+import { matchWakePhrase } from '@/lib/wakeword';
+import { textFallbackEnabled } from '@/lib/faceLock';
 
 export default function ChatPage() {
-  const [messages, setMessages]           = useState<Message[]>([]);
-  const [input, setInput]                 = useState("");
-  const [isLoading, setIsLoading]         = useState(false);
-  const [isStreaming, setIsStreaming]     = useState(false);
-  const [streamingContent, setStreamingContent] = useState("");
-  const [wsConnected, setWsConnected]     = useState(false);
-  const [ollamaStatus, setOllamaStatus]   = useState<"checking" | "connected" | "disconnected">("checking");
-  const [isRecording, setIsRecording]     = useState(false);
-  // Fixed single persona/language (owner preference): Donna, Hinglish only.
-  // There are intentionally no persona/language switchers anymore.
-  const persona = "donna";
-  const language = "hinglish";
-
-  const messagesEndRef  = useRef<HTMLDivElement>(null);
-  const inputRef        = useRef<HTMLTextAreaElement>(null);
-  const wsRef           = useRef<WebSocket | null>(null);
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const audioChunksRef  = useRef<BlobPart[]>([]);
-  const sessionId       = useRef(crypto.randomUUID());
-  const ttsAbortRef     = useRef<AbortController | null>(null);
-  const speakBufferRef  = useRef("");
-  const chunkSeqRef     = useRef(0);
-  const deliverSeqRef   = useRef(0);
-  const pendingChunksRef = useRef(new Map<number, unknown>());
-
-  // Persona/language refs (stable inside WS callbacks). Fixed values:
-  const personaRef = useRef(persona);
-  const languageRef = useRef(language);
-
-  const { setState }    = useBehaviorStore();
-  const requestInterrupt = useBehaviorStore((s) => s.requestInterrupt);
-  const isSpeaking      = useBehaviorStore((s) => s.isSpeaking);
-  const agentState      = useBehaviorStore((s) => s.state);
+  const voice = useDonnaVoice();
+  const lock = useOwnerLock();
+  const ownerStatus = useBehaviorStore((s) => s.ownerStatus);
+  const cameraOn = useBehaviorStore((s) => s.cameraOn);
+  const faceScore = useBehaviorStore((s) => s.faceScore);
+  const identitiesLoaded = useBehaviorStore((s) => s.identitiesLoaded);
+  const recognizedUser = useBehaviorStore((s) => s.recognizedUser);
   const pendingApprovals = useBehaviorStore((s) => s.pendingApprovals);
-  const removePendingApproval = useBehaviorStore((s) => s.removePendingApproval);
-  const addPendingApproval = useBehaviorStore((s) => s.addPendingApproval);
+  const agentState = useBehaviorStore((s) => s.state);
 
-  // Auto-scroll on new messages
-  useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, streamingContent]);
+  const [textFallback, setTextFallback] = useState(false);
+  const [draft, setDraft] = useState('');
+  const [ovalSize, setOvalSize] = useState(380);
+  const optionHeldRef = useRef(false);
+  const prewarmedRef = useRef(false);
+  const voiceRef = useRef(voice);
+  voiceRef.current = voice;
 
-  // Check Ollama status
   useEffect(() => {
-    const check = async () => {
-      try {
-        const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"}/health`, { headers: authHeaders() });
-        const d = await res.json();
-        setOllamaStatus(d.services?.ollama?.status === "connected" ? "connected" : "disconnected");
-      } catch { setOllamaStatus("disconnected"); }
-    };
-    check();
-    const t = setInterval(check, 30000);
-    return () => clearInterval(t);
+    setTextFallback(textFallbackEnabled());
+    const onStorage = () => setTextFallback(textFallbackEnabled());
+    window.addEventListener('storage', onStorage);
+    const onResize = () => setOvalSize(Math.max(250, Math.min(400, Math.round(window.innerHeight * 0.52))));
+    onResize();
+    window.addEventListener('resize', onResize);
+    return () => { window.removeEventListener('storage', onStorage); window.removeEventListener('resize', onResize); };
   }, []);
 
-  // ── Progressive voice output (streaming TTS) ─────────────────────────────
-  // Tokens arrive via WS; each complete sentence is sent to TTS immediately
-  // so S.E.R.A. starts talking while the rest is still being written.
-  // Voice resolution happens server-side from persona + language.
+  const enrolling = ownerStatus === 'enrolling' || agentState === 'ENROLLING';
+  // Enrollment is offered ONLY when the identity database has answered
+  // and holds no face templates (first setup), or Settings handed off a
+  // specific user to enroll. A recognition miss, a dark room or a backend
+  // hiccup must never present this screen again.
+  const notEnrolled = identitiesLoaded && lock.enrolled === false && !enrolling && ownerStatus !== 'disabled';
+  const locked = ownerStatus === 'locked' || ownerStatus === 'unknown' || ownerStatus === 'initializing';
 
-  // Deliver synthesized chunks to the voice player strictly in the
-  // order they were queued, even though fetches run in parallel.
-  // A null payload marks a failed chunk (skipped, queue unblocked).
-  const flushPendingChunks = useCallback(() => {
-    while (pendingChunksRef.current.has(deliverSeqRef.current)) {
-      const payload = pendingChunksRef.current.get(deliverSeqRef.current);
-      pendingChunksRef.current.delete(deliverSeqRef.current);
-      deliverSeqRef.current += 1;
-      if (payload) {
-        window.dispatchEvent(new CustomEvent("play-sera-voice", {
-          detail: { fullSyncPayload: payload },
-        }));
-      }
-    }
-  }, []);
-
-  const failChunk = useCallback((seq: number) => {
-    pendingChunksRef.current.set(seq, null);
-    flushPendingChunks();
-  }, [flushPendingChunks]);
-
-  const fetchSpeakChunk = useCallback(async (text: string, seq: number, signal: AbortSignal) => {
-    try {
-      const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
-      const form = new FormData();
-      form.append("text", text);
-      form.append("persona", personaRef.current);
-      form.append("language", languageRef.current);
-
-      const res = await fetch(`${apiUrl}/api/v1/perception/tts/sync`, {
-        method: "POST", body: form, signal, headers: authHeaders(),
-      });
-      if (signal.aborted) return;
-      if (!res.ok) { failChunk(seq); return; }
-      const data = await res.json();
-      if (data.audio && !signal.aborted) {
-        pendingChunksRef.current.set(seq, data);
-        flushPendingChunks();
-      } else if (!signal.aborted) {
-        failChunk(seq);
-      }
-    } catch (e: any) {
-      if (!signal.aborted) failChunk(seq);
-      if (e?.name !== "AbortError") console.error('[S.E.R.A. Chat] chunk TTS error:', e);
-    }
-  }, [failChunk, flushPendingChunks]);
-
-  // Fire TTS requests immediately and in parallel (prefetch while
-  // earlier audio is still playing); delivery order is preserved by
-  // the sequence numbers in flushPendingChunks.
-  const queueSpeakText = useCallback((text: string) => {
-    const clean = text.trim();
-    if (!clean || !ttsAbortRef.current || ttsAbortRef.current.signal.aborted) return;
-    const seq = chunkSeqRef.current++;
-    void fetchSpeakChunk(clean, seq, ttsAbortRef.current.signal);
-  }, [fetchSpeakChunk]);
-
-  /**
-   * Emit speakable chunks from the streaming buffer ASAP — like a human
-   * starting to talk before the full sentence is even finished:
-   *  1. Sentence end (. ! ?) fires immediately, whatever follows
-   *     (Hinglish next words are usually lowercase — the old regex
-   *     demanded a capital and therefore waited for the whole reply).
-   *  2. Clause boundary (, ;) fires once ~20 chars are ready, so a
-   *     long first sentence starts speaking mid-sentence.
-   *  3. Hard cap at 80 chars for boundary-less runs (code, lists).
-   */
-  const speakStreamingText = useCallback((token: string) => {
-    speakBufferRef.current += token;
-    let guard = 0;
-    while (guard++ < 20) {
-      const buf = speakBufferRef.current;
-      const sent = buf.match(/^([\s\S]{6,}?[.!?]["'”’]?)(?=\s|$)/);
-      if (sent) {
-        queueSpeakText(sent[1]);
-        speakBufferRef.current = buf.slice(sent[0].length);
-        continue;
-      }
-      const commaAt = buf.indexOf(",");
-      const semiAt = buf.indexOf(";");
-      const clauseAt = Math.max(commaAt, semiAt);
-      if (clauseAt >= 20 && buf.length > clauseAt + 1) {
-        queueSpeakText(buf.slice(0, clauseAt + 1));
-        speakBufferRef.current = buf.slice(clauseAt + 1);
-        continue;
-      }
-      if (buf.length >= 80) {
-        const cut = buf.lastIndexOf(" ", 80);
-        const at = cut >= 40 ? cut : 80;
-        queueSpeakText(buf.slice(0, at));
-        speakBufferRef.current = buf.slice(at);
-        continue;
-      }
-      break;
-    }
-  }, [queueSpeakText]);
-
-  /** Speak whatever is left in the buffer at end of stream. */
-  const flushSpeakBuffer = useCallback(() => {
-    const rest = speakBufferRef.current.trim();
-    speakBufferRef.current = "";
-    if (rest.length >= 4) queueSpeakText(rest);
-  }, [queueSpeakText]);
-
-  /** Reset speech pipeline for a new user message (aborts stale audio). */
-  const resetSpeech = useCallback(() => {
-    ttsAbortRef.current?.abort();
-    ttsAbortRef.current = new AbortController();
-    speakBufferRef.current = "";
-    chunkSeqRef.current = 0;
-    deliverSeqRef.current = 0;
-    pendingChunksRef.current.clear();
-    requestInterrupt();
-  }, [requestInterrupt]);
-
-  // HTTP fallback path: run the finished text through the same
-  // streaming chunker so prosody/chunking match the WS path.
-  const triggerVoice = useCallback(async (text: string) => {
-    speakBufferRef.current = "";
-    speakStreamingText(text);
-    flushSpeakBuffer();
-  }, [speakStreamingText, flushSpeakBuffer]);
-
-  // ── WebSocket ──────────────────────────────────────────────────────────────
+  // Greet each recognized identity once per page load, with a 60s
+  // cooldown per user: borderline flicker (a stranger hovering near the
+  // threshold) must not re-fire "Welcome back" on every reacquire.
+  const greetedRef = useRef<{ userId: string; at: number } | null>(null);
   useEffect(() => {
-    const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
-    const devUserId = "00000000-0000-0000-0000-000000000001";
-    const token = getApiToken();
-    const wsUrl  = apiUrl.replace("http", "ws") + `/ws/${devUserId}`
-      + (token ? `?token=${encodeURIComponent(token)}` : "");
-    let cancelled = false;
+    if (recognizedUser) {
+      const g = greetedRef.current;
+      if (!g || g.userId !== recognizedUser.userId || Date.now() - g.at > 60000) {
+        greetedRef.current = { userId: recognizedUser.userId, at: Date.now() };
+        voice.announce(`Welcome back, ${recognizedUser.displayName}.`, 'assistant');
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recognizedUser?.userId, recognizedUser?.displayName]);
 
-    const appendAssistant = (content: string) =>
-      setMessages((p) => [...p, {
-        id: crypto.randomUUID(), role: "assistant" as const,
-        content, timestamp: Date.now(),
-      }]);
+  // Pre-warm the microphone once the owner is recognized so ⌥ / tap
+  // starts recording with zero cold-start delay.
+  useEffect(() => {
+    if ((ownerStatus === 'recognized' || ownerStatus === 'disabled') && !prewarmedRef.current) {
+      prewarmedRef.current = true;
+      void voice.prewarmMic();
+    }
+  }, [ownerStatus, voice]);
 
-    const connect = () => {
-      if (cancelled) return;
+  // ── Wake word "Hey Donna" (browser speech recognition, face-gated) ──
+  // Runs only while the owner is recognized and SERA is idle. Saying
+  // "Hey Donna" + command sends it straight to SERA; just "Hey Donna"
+  // opens the mic. Unsupported browsers simply skip this (⌥/tap still work).
+  useEffect(() => {
+    if (!(ownerStatus === 'recognized' || ownerStatus === 'disabled')) return;
+    const SR = (window as unknown as { SpeechRecognition?: unknown; webkitSpeechRecognition?: unknown }).SpeechRecognition
+      || (window as unknown as { webkitSpeechRecognition?: unknown }).webkitSpeechRecognition;
+    if (!SR) return;
+    let alive = true;
+    let rec: { start: () => void; stop: () => void; onresult: unknown; onerror: unknown; onend: unknown } | null = null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const schedule = (ms: number) => { if (timer) clearTimeout(timer); timer = setTimeout(start, ms); };
+    const start = () => {
+      if (!alive) return;
+      const st = useBehaviorStore.getState();
+      const v = voiceRef.current;
+      if (!ownerAllowed(st.ownerStatus) || v.listening || v.dictating
+        || ['LISTENING', 'THINKING', 'SPEAKING', 'EXECUTING', 'ENROLLING'].includes(st.state)) {
+        schedule(1500);
+        return;
+      }
       try {
-        const ws = new WebSocket(wsUrl);
-        wsRef.current = ws;
-
-        ws.onopen = () => {
-          setWsConnected(true);
-          // Apply the safety mode chosen on the Settings page.
-          try {
-            const mode = window.localStorage.getItem(MODE_STORAGE_KEY);
-            if (mode === "supervised" || mode === "autopilot" || mode === "lockdown") {
-              ws.send(JSON.stringify({ type: "set_mode", mode }));
-            }
-          } catch { /* ignore */ }
+        const r = new (SR as new () => Record<string, unknown>)() as unknown as NonNullable<typeof rec>;
+        rec = r;
+        const rr = r as unknown as Record<string, unknown>;
+        rr.continuous = true;
+        rr.interimResults = true;
+        rr.lang = 'en-IN';
+        (r as unknown as { onresult: unknown }).onresult = (e: unknown) => {
+          const el = document.activeElement as HTMLElement | null;
+          if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA')) return;
+          const ev = e as { results: ArrayLike<{ 0: { transcript: string } }> };
+          let txt = '';
+          for (let i = 0; i < ev.results.length; i++) txt += ev.results[i][0].transcript;
+          const { matched, remainder } = matchWakePhrase(txt);
+          if (!matched) return;
+          try { r.stop(); } catch { /* already stopped */ }
+          const vv = voiceRef.current;
+          if (remainder) void vv.sendText(remainder);
+          else void vv.startTalk();
+          schedule(3000); // resume wake listening after the exchange settles
         };
-
-        ws.onmessage = (event) => {
-          const data = JSON.parse(event.data);
-
-          if (data.event === "token") {
-            setIsStreaming(true);
-            setStreamingContent((p) => p + data.data);
-            // Progressive speech: speak each complete sentence as it arrives.
-            speakStreamingText(data.data);
-            // Don't set SPEAKING from streaming — voice player handles it
-          } else if (data.event === "response_done") {
-            setIsStreaming(false);
-            setIsLoading(false);
-            setState("IDLE");
-            setMessages((p) => [
-              ...p,
-              {
-                id: crypto.randomUUID(),
-                role: "assistant",
-                content: data.data,
-                timestamp: Date.now(),
-                metadata: data.metadata,
-              },
-            ]);
-            setStreamingContent("");
-            // Flush any remaining partial sentence for speech. The full text
-            // was already spoken progressively — do NOT re-speak it.
-            flushSpeakBuffer();
-            // Fallback: structured approval in metadata (the dedicated
-            // approval_required event below is the primary path).
-            const approval = data.metadata?.approval_required;
-            if (approval?.id) {
-              addPendingApproval({
-                id: approval.id,
-                action_type: approval.action_type ?? "tool",
-                description: approval.description ?? String(data.data).slice(0, 200),
-                risk_level: approval.risk_level ?? "high",
-              });
-            }
-          } else if (data.event === "approval_required") {
-            const a = data.data ?? {};
-            if (a.id) {
-              addPendingApproval({
-                id: a.id,
-                action_type: a.action_type ?? "tool",
-                description: a.description ?? "",
-                risk_level: a.risk_level ?? "high",
-              });
-            }
-          } else if (data.event === "approval_executed") {
-            if (data.data?.id) removePendingApproval(data.data.id);
-          } else if (data.event === "denied") {
-            removePendingApproval(data.data);
-            appendAssistant("_Understood — I won't run that action._");
-          } else if (data.event === "approval_failed") {
-            removePendingApproval(data.data);
-            appendAssistant("⚠️ That approval request is no longer valid (already handled). Nothing was run.");
-          } else if (data.event === "thinking") {
-            setIsLoading(true);
-            setState("THINKING");
-          } else if (data.event === "emotion_update") {
-            // Forward to avatar gesture system via window event.
-            const emotion = data.data?.emotion ?? data.data;
-            if (emotion) {
-              window.dispatchEvent(new CustomEvent("sera-gesture", {
-                detail: { gesture: emotionToGesture(String(emotion)) },
-              }));
-            }
-          } else if (data.event === "gesture_hint") {
-            const gesture = data.data?.gesture;
-            if (gesture) {
-              window.dispatchEvent(new CustomEvent("sera-gesture", { detail: { gesture } }));
-            }
-          } else if (data.event === "executing") {
-            setState("EXECUTING");
-          } else if (data.event === "approved") {
-            removePendingApproval(data.data);
-          } else if (data.event === "error") {
-            setIsLoading(false);
-            setIsStreaming(false);
-            setState("WARNING");
-            setTimeout(() => setState("IDLE"), 3000);
-          }
+        (r as unknown as { onerror: unknown }).onerror = (e: unknown) => {
+          if ((e as { error?: string })?.error === 'not-allowed') alive = false;
         };
-
-        ws.onclose = () => {
-          setWsConnected(false);
-          // Do not resurrect the socket after unmount (zombie reconnect).
-          if (!cancelled) setTimeout(connect, 3000);
-        };
-        ws.onerror = () => ws.close();
+        (r as unknown as { onend: unknown }).onend = () => { if (alive) schedule(1200); };
+        (r as unknown as { start: () => void }).start();
       } catch {
-        if (!cancelled) setTimeout(connect, 3000);
+        schedule(2500);
       }
     };
-    connect();
+    start();
     return () => {
-      cancelled = true;
-      wsRef.current?.close();
+      alive = false;
+      if (timer) clearTimeout(timer);
+      try { rec?.stop(); } catch { /* ignore */ }
     };
-  }, []);  // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ownerStatus]);
 
-  // ── Restore the most recent saved conversation (if any) ───────────────────
+  const handleTap = () => {
+    if (notEnrolled) { void lock.startEnrollment(); return; }
+    if (ownerStatus === 'unavailable') { void lock.retryCamera(); return; }
+    void voice.startTalk();
+  };
+
+  // ── ⌥ key = engine-style push-to-talk to DONNA (tab focused):
+  //    press ⌥ → mic opens instantly → speak → release ⌥ → message
+  //    is transcribed and sent to DONNA right away. Esc cancels.
+  //    (Global dictation into OTHER apps is the macOS companion's job:
+  //    hold ⌥ there = paste at cursor, double-tap ⌥ = talk.)
   useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const { sessions } = await seraApi.getSessions();
-        const latest = sessions?.[0];
-        if (!latest?.id) return;
-        const { messages: saved } = await seraApi.getMessages(latest.id);
-        if (cancelled || !saved?.length) return;
-        sessionId.current = latest.id;
-        setMessages(saved
-          .filter((m) => m.role === "user" || m.role === "assistant")
-          .map((m) => ({
-            id: crypto.randomUUID(),
-            role: m.role as "user" | "assistant",
-            content: m.content,
-            timestamp: m.created_at ? Date.parse(m.created_at) || Date.now() : Date.now(),
-            metadata: m.metadata,
-          })));
-      } catch { /* backend offline — keep the fresh session */ }
-    })();
-    return () => { cancelled = true; };
-  }, []);
-
-  // ── Shell actions: New Chat reset + Search (⌘K) focus ─────────────────────
-  useEffect(() => {
-    const onNewChat = () => {
-      resetSpeech();
-      setMessages([]);
-      setInput("");
-      setStreamingContent("");
-      setIsLoading(false);
-      setIsStreaming(false);
-      setState("IDLE");
-      sessionId.current = crypto.randomUUID();
+    const isEditable = () => {
+      const el = document.activeElement as HTMLElement | null;
+      return !!el && (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT');
     };
-    const onFocus = () => inputRef.current?.focus();
-    window.addEventListener("sera-new-chat", onNewChat);
-    window.addEventListener("sera-focus-input", onFocus);
-    return () => {
-      window.removeEventListener("sera-new-chat", onNewChat);
-      window.removeEventListener("sera-focus-input", onFocus);
+    const onDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Alt' || e.repeat || isEditable() || optionHeldRef.current) return;
+      e.preventDefault();
+      optionHeldRef.current = true;
+      void voice.pressStart();
     };
-  }, [resetSpeech, setState]);
-
-  // ── Send text message ──────────────────────────────────────────────────────
-  const devUserId = "00000000-0000-0000-0000-000000000001";
-
-  const sendMessage = useCallback(async () => {
-    const text = input.trim();
-    if (!text || isLoading) return;
-
-    resetSpeech();
-
-    setMessages((p) => [
-      ...p,
-      { id: crypto.randomUUID(), role: "user", content: text, timestamp: Date.now() },
-    ]);
-    setInput("");
-    setIsLoading(true);
-    setState("THINKING");
-
-    if (wsRef.current?.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({
-        type: "chat", text, session_id: sessionId.current,
-        persona: personaRef.current, language: languageRef.current,
-      }));
-    } else {
-      // HTTP fallback
-      try {
-        const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
-        const res = await fetch(`${apiUrl}/api/v1/chat`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", ...authHeaders() },
-          body: JSON.stringify({
-            message: text, session_id: sessionId.current, user_id: devUserId,
-            persona: personaRef.current, language: languageRef.current,
-          }),
-        });
-        const d = await res.json();
-        setMessages((p) => [
-          ...p,
-          { id: crypto.randomUUID(), role: "assistant", content: d.response || "No response", timestamp: Date.now(), metadata: d.metadata },
-        ]);
-        setState("IDLE");
-        if (d.metadata?.approval_required?.id) {
-          const a = d.metadata.approval_required;
-          addPendingApproval({
-            id: a.id, action_type: a.action_type ?? "tool",
-            description: a.description ?? d.response?.slice(0, 200) ?? "",
-            risk_level: a.risk_level ?? "high",
-          });
-        }
-        if (d.response) triggerVoice(d.response);
-      } catch (e) {
-        console.error(e);
-        setState("WARNING");
-        setTimeout(() => setState("IDLE"), 3000);
-      } finally {
-        setIsLoading(false);
+    const onUp = (e: KeyboardEvent) => {
+      if (e.key !== 'Alt' || !optionHeldRef.current) return;
+      e.preventDefault();
+      optionHeldRef.current = false;
+      void voice.pressEnd();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      // Esc cancels any active recording: ⌥ push-to-talk or tap/VAD session.
+      if (e.key === 'Escape' && (optionHeldRef.current || voice.listening || voice.dictating)) {
+        optionHeldRef.current = false;
+        voice.cancelRecording();
       }
+    };
+    window.addEventListener('keydown', onDown);
+    window.addEventListener('keyup', onUp);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onDown);
+      window.removeEventListener('keyup', onUp);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [voice]);
+
+  const defaultCaption = (() => {
+    if (enrolling) {
+      if (lock.enrollError) return lock.enrollError;
+      return lock.faceTooSmall
+        ? 'Face thoda chhota hai — camera ke paas aao, face circle mein bada rakho.'
+        : lock.faceSeen || lock.enrollCapture > 0
+          ? `${lock.enrollStage}…`
+          : 'Face nahi dikh raha — laptop ke camera ke paas aao, face circle mein bada rakho.';
     }
-  }, [input, isLoading, resetSpeech, setState, addPendingApproval, triggerVoice]);
+    if (ownerStatus === 'initializing' || ownerStatus === 'unknown') return 'DONNA jaag rahi hai…';
+    if (ownerStatus === 'no_enrolled_identity') return 'Pehli baar? Apna face enroll karo, phir DONNA sirf tumse baat karegi.';
+    if (ownerStatus === 'verifying') return recognizedUser ? '' : 'Face pehchanne ki koshish kar rahi hoon…';
+    if (ownerStatus === 'unrecognized') return 'Sirf enrolled logo ke liye locked hai.';
+    if (ownerStatus === 'unavailable') return 'Camera ya backend nahi mila — Settings mein permission do, ya yahan tap karke dobara try karo.';
+    if (ownerStatus === 'locked') return 'Camera locked — face dhoond rahi hoon…';
+    return '';
+  })();
 
-
-
-  // ── Voice input (STT via mic) ─────────────────────────────────────────────
-  const toggleRecording = async () => {
-    if (isSpeaking) {
-      requestInterrupt();
-      await new Promise(r => setTimeout(r, 150));
-    }
-
-    if (isRecording) {
-      mediaRecorderRef.current?.stop();
-      setIsRecording(false);
-      setState("THINKING");
-      return;
-    }
-
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mr = new MediaRecorder(stream, { mimeType: "audio/webm" });
-      mediaRecorderRef.current = mr;
-      audioChunksRef.current   = [];
-
-      mr.ondataavailable = (e) => { if (e.data.size > 0) audioChunksRef.current.push(e.data); };
-      mr.onstop = async () => {
-        stream.getTracks().forEach(t => t.stop());
-        const blob = new Blob(audioChunksRef.current, { type: "audio/webm" });
-        setState("THINKING");
-
-        try {
-          const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
-          const form   = new FormData();
-          form.append("file", blob, "voice.webm");
-          form.append("language", "hi");
-          const res  = await fetch(`${apiUrl}/api/v1/perception/stt`, { method: "POST", body: form, headers: authHeaders() });
-          const data = await res.json();
-          if (data.text?.trim()) {
-            setInput(data.text.trim());
-            // Auto-send after STT
-            resetSpeech();
-            setMessages(p => [...p, { id: crypto.randomUUID(), role: "user", content: data.text.trim(), timestamp: Date.now() }]);
-            setIsLoading(true);
-            setState("THINKING");
-            if (wsRef.current?.readyState === WebSocket.OPEN) {
-              wsRef.current.send(JSON.stringify({
-                type: "chat", text: data.text.trim(), session_id: sessionId.current,
-                persona: personaRef.current, language: languageRef.current,
-              }));
-              setInput("");
-            }
-          } else {
-            setState("IDLE");
-          }
-        } catch (e) {
-          console.error("STT error:", e);
-          setState("WARNING");
-          setTimeout(() => setState("IDLE"), 3000);
-        } finally {
-          setIsLoading(false);
-        }
-      };
-
-      mr.start();
-      setIsRecording(true);
-      setState("LISTENING");
-    } catch (err) {
-      console.error("Mic denied:", err);
-      setState("WARNING");
-      setTimeout(() => setState("IDLE"), 3000);
-    }
-  };
-
-  // ── Approval actions ─────────────────────────────────────────────────────
-  // Never fake the outcome locally: the backend consumes the approval,
-  // executes (or discards) the stored tool call, and replies with
-  // approval_executed/denied + a real response_done summary.
-  const handleApproval = useCallback((id: string, approved: boolean) => {
-    removePendingApproval(id);
-    if (wsRef.current?.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({
-        type: approved ? "approve" : "deny",
-        request_id: id,
-      }));
-      return;
-    }
-    setMessages((p) => [
-      ...p,
-      {
-        id: crypto.randomUUID(),
-        role: "assistant",
-        content: "⚠️ Chat connection is closed, so your decision was not sent and nothing was run. Reconnect and ask again.",
-        timestamp: Date.now(),
-      },
-    ]);
-  }, [removePendingApproval]);
-
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendMessage(); }
-  };
-
-  // ── State label for UI ─────────────────────────────────────────────────────
-  const stateLabel: Record<string, string> = {
-    IDLE:      "I am listening.",
-    LISTENING: "Listening...",
-    THINKING:  "Thinking...",
-    SPEAKING:  "Speaking...",
-    EXECUTING: "Executing...",
-    WARNING:   "Something went wrong.",
-    SLEEPING:  "Sleeping.",
-  };
+  const caption = voice.caption || defaultCaption;
+  const captionIsDefault = !voice.caption;
 
   return (
-    <div className="flex h-full w-full flex-col bg-black md:flex-row">
+    <div className="relative flex h-full w-full flex-col items-center justify-center bg-black overflow-hidden">
+      <DictationPill visible={voice.listening || voice.dictating} levelRef={voice.levelRef} />
 
-      {/* ── 3D Avatar panel ── */}
-      <div
-        className="relative h-[34%] w-full shrink-0 border-b border-white/10 md:h-auto md:w-[38%] md:min-w-[300px] md:border-b-0 md:border-r"
-        style={{
-          background: "radial-gradient(ellipse 90% 70% at 50% 40%, rgba(8,47,73,0.5), #000 75%)",
+      {/* wordmark (top-left, like Hex) + gear (top-right, whisper-quiet) */}
+      <Link href="/settings" title="DONNA Settings"
+        className="absolute top-5 left-6 z-20 flex items-center gap-2 text-sm font-medium tracking-[0.18em] text-white/80 hover:text-white transition-colors">
+        <span className="flex h-6 w-6 items-center justify-center rounded-md border border-white/25 bg-white/5 text-[11px] font-semibold tracking-normal">D</span>
+        DONNA
+      </Link>
+      <div className="absolute top-5 right-6 z-20 flex items-center gap-3">
+        {cameraOn && (
+          <Link href="/settings" title="Camera on hai — Camera & Privacy kholo"
+            className="flex items-center gap-1.5 text-[11px] text-white/45 hover:text-white/80 transition-colors">
+            <span className={`inline-block h-1.5 w-1.5 rounded-full ${ownerStatus === 'recognized' ? 'bg-emerald-400' : 'bg-amber-400'} animate-pulse`} />
+            <ScanFace size={15} />
+          </Link>
+        )}
+        <Link href="/settings" title="Settings" className="text-white/40 hover:text-white/85 transition-colors">
+          <SettingsIcon size={19} />
+        </Link>
+      </div>
+
+      {/* camera preview — PiP when idle, large circle while enrolling.
+          One persistent <video> (stream stays attached), restyled. */}
+      <video
+        ref={lock.videoRef}
+        autoPlay playsInline muted
+        className="object-cover bg-neutral-900 transition-all duration-500 ease-out"
+        style={enrolling ? {
+          position: 'fixed', top: '13%', left: '50%', transform: 'translateX(-50%) scaleX(-1)',
+          width: 320, height: 320, borderRadius: '50%', zIndex: 40,
+          border: '2px solid rgba(255,255,255,0.35)', boxShadow: '0 0 0 10px rgba(255,255,255,0.05), 0 30px 80px rgba(0,0,0,0.8)',
+          transformOrigin: 'center',
+        } : {
+          position: 'fixed', right: 18, bottom: 18, width: 188, height: 188,
+          borderRadius: '50%', zIndex: 30, opacity: cameraOn ? 0.95 : 0,
+          transform: 'scaleX(-1)',
+          border: ownerStatus === 'recognized' ? '2px solid rgba(52,211,153,0.55)' : '1px solid rgba(255,255,255,0.2)',
+          boxShadow: '0 18px 50px rgba(0,0,0,0.7)',
+          pointerEvents: cameraOn ? 'auto' : 'none',
         }}
-      >
-        <AvatarScene />
-        {/* State label overlay */}
-        <div style={{ position: "absolute", top: 18, left: 0, right: 0, textAlign: "center", pointerEvents: "none" }}>
-          <p style={{ fontSize: 11, fontWeight: 600, color: "rgba(255,255,255,0.4)", letterSpacing: "0.14em" }}>S.E.R.A.</p>
-          <AnimatePresence mode="wait">
-            <motion.p
-              key={agentState}
-              initial={{ opacity: 0, y: 4 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -4 }}
-              transition={{ duration: 0.3 }}
-              style={{ marginTop: 4, fontSize: 13, color: "rgba(255,255,255,0.6)", letterSpacing: "0.02em" }}
-            >
-              {stateLabel[agentState] || ""}
-            </motion.p>
-          </AnimatePresence>
-        </div>
-        {/* Status dots overlay */}
-        <div style={{
-          position: "absolute", bottom: 14, left: 0, right: 0,
-          display: "flex", gap: 16, justifyContent: "center",
-          fontSize: 11, color: "rgba(255,255,255,0.35)", fontWeight: 500, letterSpacing: "0.06em",
-        }}>
-          <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            <span style={{ width: 6, height: 6, borderRadius: "50%", background: ollamaStatus === "connected" ? "#4ade80" : "#f87171", display: "inline-block" }} />
-            Local Compute
-          </span>
-          <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            <span style={{ width: 6, height: 6, borderRadius: "50%", background: wsConnected ? "#4ade80" : "#f87171", display: "inline-block" }} />
-            Neural Link
-          </span>
-        </div>
-      </div>
+      />
 
-      {/* ── Conversation panel ── */}
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-
-      <header style={{ padding: "20px 24px 14px", borderBottom: "1px solid rgba(255,255,255,0.07)", flexShrink: 0 }}>
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
-          <p style={{ fontSize: 11, fontWeight: 600, color: "rgba(255,255,255,0.4)", letterSpacing: "0.1em" }}>CONVERSATION</p>
-          {/* Fixed persona/language badge — Donna, Hinglish only */}
-          <span
-            title="Donna — your personal assistant, Hinglish only"
-            style={{
-              fontSize: 10, fontWeight: 700, letterSpacing: "0.08em",
-              padding: "5px 11px", borderRadius: 20,
-              border: "1px solid rgba(103,232,249,0.6)",
-              background: "rgba(103,232,249,0.14)",
-              color: "#a5f3fc",
-            }}
-          >
-            DONNA · HINGLISH
-          </span>
-        </div>
-        <AnimatePresence mode="wait">
-          <motion.p
-            key={agentState}
-            initial={{ opacity: 0, y: 4 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -4 }}
-            transition={{ duration: 0.3 }}
-            style={{ marginTop: 8, fontSize: 13, color: "rgba(255,255,255,0.55)", letterSpacing: "0.02em" }}
-          >
-            {stateLabel[agentState] || ""}
-          </motion.p>
-        </AnimatePresence>
-      </header>
-
-      <div style={{ flex: 1, overflowY: "auto", padding: "24px", display: "flex", flexDirection: "column", gap: 10 }}>
-        <div style={{ width: "100%", maxWidth: 840, margin: "0 auto", display: "flex", flexDirection: "column", gap: 10 }}>
-              {messages.map((msg) => (
-                <motion.div
-                  key={msg.id}
-                  initial={{ opacity: 0, y: 6, filter: "blur(4px)" }}
-                  animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
-                  transition={{ duration: 0.35 }}
-                  style={{ display: "flex", justifyContent: msg.role === "user" ? "flex-end" : "flex-start" }}
-                >
-                  <div style={{
-                    maxWidth: "88%",
-                    background: msg.role === "user" ? "rgba(255,255,255,0.1)" : "rgba(255,255,255,0.05)",
-                    border: "1px solid rgba(255,255,255,0.07)",
-                    borderRadius: msg.role === "user" ? "18px 18px 4px 18px" : "18px 18px 18px 4px",
-                    padding: "10px 14px",
-                    fontSize: 13,
-                    lineHeight: 1.55,
-                    color: "rgba(255,255,255,0.88)",
-                  }}>
-                    {msg.role === "user" ? (
-                      <p>{msg.content}</p>
-                    ) : (
-                      <div className="sera-markdown">
-                        <ReactMarkdown>{msg.content}</ReactMarkdown>
-                      </div>
-                    )}
-                    {msg.metadata?.model && msg.role === "assistant" && (
-                      <p style={{ fontSize: 10, color: "rgba(255,255,255,0.3)", marginTop: 6 }}>
-                        {msg.metadata.model}
-                      </p>
-                    )}
-                  </div>
-                </motion.div>
-              ))}
-
-              {/* Streaming */}
-              {isStreaming && streamingContent && (
-                <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} style={{ display: "flex" }}>
-                  <div style={{
-                    maxWidth: "88%",
-                    background: "rgba(255,255,255,0.05)",
-                    border: "1px solid rgba(255,255,255,0.07)",
-                    borderRadius: "18px 18px 18px 4px",
-                    padding: "10px 14px",
-                    fontSize: 13, lineHeight: 1.55, color: "rgba(255,255,255,0.88)",
-                  }}>
-                    <div className="sera-markdown">
-                      <ReactMarkdown>{streamingContent}</ReactMarkdown>
-                    </div>
-                    <span style={{ display: "inline-block", width: 2, height: 14, background: "rgba(255,255,255,0.8)", animation: "pulse 1s infinite", marginLeft: 2, verticalAlign: "middle" }} />
-                  </div>
-                </motion.div>
-              )}
-
-              {/* Loading dots */}
-              {isLoading && !isStreaming && (
-                <div style={{ display: "flex", gap: 5, padding: "8px 4px" }}>
-                  {[0, 1, 2].map(i => (
-                    <motion.span key={i}
-                      style={{ width: 6, height: 6, borderRadius: "50%", background: "rgba(255,255,255,0.4)", display: "inline-block" }}
-                      animate={{ opacity: [0.3, 1, 0.3], y: [0, -4, 0] }}
-                      transition={{ duration: 0.8, delay: i * 0.15, repeat: Infinity }}
-                    />
-                  ))}
-                </div>
-              )}
-
-              <div ref={messagesEndRef} style={{ height: 8 }} />
-        </div>
-      </div>
-
-      <div style={{
-        padding: "14px 24px 20px", borderTop: "1px solid rgba(255,255,255,0.07)", flexShrink: 0,
-      }}>
-        <div style={{ maxWidth: 680, margin: "0 auto", display: "flex", alignItems: "flex-end", gap: 10 }}>
-
-          {/* Text input box */}
-          <div style={{
-            flex: 1,
-            background: "rgba(255,255,255,0.06)",
-            backdropFilter: "blur(24px)",
-            border: "1px solid rgba(255,255,255,0.1)",
-            borderRadius: 28,
-            display: "flex", alignItems: "flex-end", overflow: "hidden",
-            transition: "border-color 0.2s",
-          }}>
-            <textarea
-              ref={inputRef}
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={handleKeyDown}
-              placeholder="Ask S.E.R.A. anything..."
-              style={{
-                flex: 1, background: "transparent", border: "none", outline: "none",
-                fontSize: 14, padding: "14px 18px",
-                resize: "none", minHeight: 52, maxHeight: 180,
-                color: "rgba(255,255,255,0.9)",
-                fontFamily: "inherit", lineHeight: 1.5,
-                caretColor: "white",
-              }}
-              rows={1}
-              onInput={(e) => {
-                const t = e.target as HTMLTextAreaElement;
-                t.style.height = "auto";
-                t.style.height = Math.min(t.scrollHeight, 180) + "px";
-              }}
-            />
-
-            {/* Mic button */}
-            <button
-              onClick={toggleRecording}
-              title={isRecording ? "Stop recording" : "Voice input"}
-              style={{
-                padding: "12px 14px",
-                background: isRecording ? "rgba(239,68,68,0.2)" : "transparent",
-                border: "none", cursor: "pointer",
-                color: isRecording ? "#f87171" : "rgba(255,255,255,0.45)",
-                transition: "all 0.2s",
-                display: "flex", alignItems: "center",
-              }}
-            >
-              {isRecording
-                ? <div style={{ width: 18, height: 18, borderRadius: 4, background: "#f87171", animation: "pulse 1s infinite" }} />
-                : <Mic size={18} />
-              }
+      {/* enrollment progress */}
+      {enrolling && (
+        <div className="fixed left-1/2 top-[16%] z-50 flex -translate-x-1/2 flex-col items-center" style={{ marginTop: 344 }}>
+          <div className="flex gap-1.5 mb-3">
+            {Array.from({ length: lock.enrollNeeded }).map((_, i) => (
+              <span key={i} className={`h-1.5 w-1.5 rounded-full transition-colors ${i < lock.enrollCapture ? 'bg-white' : 'bg-white/25'}`} />
+            ))}
+          </div>
+          <div className="flex gap-2">
+            {lock.enrollError && (
+              <button onClick={lock.retryEnrollSave}
+                className="rounded-full bg-white px-4 py-1.5 text-xs font-medium text-black transition-transform active:scale-95">
+                Dobara save karo
+              </button>
+            )}
+            <button onClick={lock.cancelEnrollment}
+              className="rounded-full border border-white/20 px-4 py-1.5 text-xs text-white/70 hover:bg-white/10 transition-colors">
+              Cancel
             </button>
           </div>
-
-          {/* Send button */}
-          <button
-            onClick={sendMessage}
-            disabled={(!input.trim() && !isLoading) || isLoading}
-            style={{
-              width: 52, height: 52, borderRadius: "50%", border: "none",
-              background: input.trim() ? "white" : "rgba(255,255,255,0.1)",
-              color: input.trim() ? "black" : "rgba(255,255,255,0.3)",
-              cursor: input.trim() ? "pointer" : "default",
-              display: "flex", alignItems: "center", justifyContent: "center",
-              transition: "all 0.2s",
-              flexShrink: 0,
-            }}
-          >
-            {isLoading && !isStreaming
-              ? <Loader2 size={20} style={{ animation: "spin 1s linear infinite" }} />
-              : <Send size={18} />
-            }
-          </button>
         </div>
+      )}
+
+      {/* the oval */}
+      <div className="flex flex-col items-center" style={{ marginTop: enrolling ? '52vh' : 0 }}>
+        <DonnaOval
+          size={ovalSize}
+          onTap={handleTap}
+          onHoldStart={() => { if (!notEnrolled) void voice.pressStart(); }}
+          onHoldEnd={() => { void voice.pressEnd(); }}
+        />
+
+        {/* Enrollment CTA — first setup ONLY (identity DB answered, zero
+            templates). Recognition misses never route here; re-enrollment
+            lives in Settings → Identity & Access. */}
+        {notEnrolled && (
+          <button
+            onClick={() => { void lock.startEnrollment(); }}
+            className="mt-7 rounded-full bg-white px-6 py-2.5 text-sm font-medium text-black transition-transform hover:scale-[1.03] active:scale-95"
+          >
+            Mera face enroll karo
+          </button>
+        )}
+        {ownerStatus === 'unavailable' && (
+          <>
+            <button
+              onClick={() => { void lock.retryCamera(); }}
+              className="mt-7 rounded-full border border-white/25 px-6 py-2.5 text-sm text-white/85 transition-colors hover:bg-white/10"
+            >
+              Camera dobara on karo
+            </button>
+            <Link href="/settings"
+              className="mt-3 text-xs text-white/40 transition-colors hover:text-white/75">
+              Settings mein manual unlock
+            </Link>
+          </>
+        )}
+
+        {/* captions (subtitles, not chat bubbles) */}
+        <div className="mt-7 flex h-16 max-w-xl items-start justify-center px-6">
+          <AnimatePresence mode="wait">
+            {caption && (
+              <motion.p
+                key={caption.slice(0, 48) + String(voice.captionKind)}
+                initial={{ opacity: 0, y: 6, filter: 'blur(4px)' }}
+                animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.3 }}
+                className={`text-center text-[15px] leading-relaxed ${
+                  captionIsDefault ? 'text-white/45'
+                  : voice.captionKind === 'user' ? 'text-white/55 italic'
+                  : voice.captionKind === 'system' ? 'text-amber-200/80 text-sm'
+                  : 'text-white/90'
+                }`}
+              >
+                {caption}
+              </motion.p>
+            )}
+          </AnimatePresence>
+        </div>
+
+        {/* voice-first approval chip (tap also works) */}
+        <AnimatePresence>
+          {pendingApprovals.length > 0 && (
+            <motion.div
+              initial={{ opacity: 0, y: 10, scale: 0.97 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.98 }}
+              className="mt-2 w-full max-w-md rounded-2xl border border-amber-300/25 bg-[#141318]/95 px-5 py-4"
+            >
+              <p className="text-[11px] uppercase tracking-[0.14em] text-amber-200/80 mb-1.5">
+                Permission chahiye · {pendingApprovals[0].risk_level} risk
+              </p>
+              <p className="text-sm leading-relaxed text-white/85">{pendingApprovals[0].description}</p>
+              <p className="mt-1 text-xs text-white/40">Bolo — “haan karo” ya “nahi, mat karo”</p>
+              <div className="mt-3 flex gap-2">
+                <button
+                  onClick={() => voice.decideApproval(pendingApprovals[0].id, true)}
+                  className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-white py-2 text-sm font-medium text-black transition-transform active:scale-95">
+                  <Check size={15} /> Haan, karo
+                </button>
+                <button
+                  onClick={() => voice.decideApproval(pendingApprovals[0].id, false)}
+                  className="flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/5 py-2 text-sm text-white/85 transition-transform active:scale-95">
+                  <X size={15} /> Nahi, mat karo
+                </button>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
 
-      {/* Approval modal */}
-      <AnimatePresence>
-        {pendingApprovals.length > 0 && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            style={{
-              position: "fixed", inset: 0, zIndex: 50,
-              background: "rgba(0,0,0,0.6)", backdropFilter: "blur(4px)",
-              display: "flex", alignItems: "center", justifyContent: "center", padding: 20,
-            }}
-          >
-            <motion.div
-              initial={{ opacity: 0, y: 12, scale: 0.97 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 8, scale: 0.98 }}
-              transition={{ duration: 0.25 }}
-              style={{
-                width: "100%", maxWidth: 440,
-                background: "rgba(20,20,28,0.95)",
-                border: "1px solid rgba(251,191,36,0.3)",
-                borderRadius: 16, padding: 22,
-              }}
-            >
-              <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 12 }}>
-                <ShieldAlert size={20} color="#fbbf24" />
-                <p style={{ fontSize: 14, fontWeight: 600, color: "rgba(255,255,255,0.92)" }}>
-                  Approval required
-                </p>
-              </div>
-              {pendingApprovals.map((a) => (
-                <div key={a.id} style={{ marginBottom: 14 }}>
-                  <p style={{ fontSize: 12, color: "rgba(255,255,255,0.55)", marginBottom: 4 }}>
-                    {a.action_type} · risk: {a.risk_level} · {a.id.slice(0, 8)}
-                  </p>
-                  <p style={{ fontSize: 13, color: "rgba(255,255,255,0.85)", lineHeight: 1.5 }}>
-                    {a.description}
-                  </p>
-                  <div style={{ display: "flex", gap: 10, marginTop: 14 }}>
-                    <button
-                      onClick={() => handleApproval(a.id, true)}
-                      style={{
-                        flex: 1, display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
-                        background: "white", color: "black", border: "none", borderRadius: 10,
-                        padding: "10px 0", fontSize: 13, fontWeight: 600, cursor: "pointer",
-                      }}
-                    >
-                      <Check size={15} /> Approve
-                    </button>
-                    <button
-                      onClick={() => handleApproval(a.id, false)}
-                      style={{
-                        flex: 1, display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
-                        background: "rgba(255,255,255,0.08)", color: "rgba(255,255,255,0.85)",
-                        border: "1px solid rgba(255,255,255,0.12)", borderRadius: 10,
-                        padding: "10px 0", fontSize: 13, fontWeight: 600, cursor: "pointer",
-                      }}
-                    >
-                      <X size={15} /> Deny
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {/* emergency text fallback — only when explicitly enabled in Settings */}
+      {textFallback && (
+        <form
+          className="absolute bottom-6 left-1/2 flex w-full max-w-md -translate-x-1/2 items-center gap-2 px-5"
+          onSubmit={(e) => { e.preventDefault(); if (draft.trim()) { void voice.sendText(draft.trim()); setDraft(''); } }}
+        >
+          <input
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            placeholder="Emergency text fallback…"
+            className="flex-1 rounded-full border border-white/15 bg-white/[0.06] px-5 py-3 text-sm text-white outline-none placeholder:text-white/30 focus:border-white/35"
+          />
+          <button type="submit" className="rounded-full bg-white px-5 py-3 text-sm font-medium text-black active:scale-95 transition-transform">
+            Bhejo
+          </button>
+        </form>
+      )}
 
-      </div>{/* end conversation panel */}
+      {/* dev-honesty line: last face-match score (tiny, bottom-left) */}
+      {cameraOn && !enrolling && (
+        <div className="absolute bottom-4 left-5 z-10 text-[10px] tabular-nums text-white/25">
+          face match {faceScore !== null ? faceScore.toFixed(2) : '—'} · {ownerStatus}
+          {recognizedUser ? ` · ${recognizedUser.displayName}` : ''}
+          {lock.lastLatencyMs !== null ? ` · ${lock.lastLatencyMs}ms` : ''}
+        </div>
+      )}
     </div>
   );
 }

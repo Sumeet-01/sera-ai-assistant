@@ -1,5 +1,5 @@
 /**
- * S.E.R.A — useHealthMonitor hook
+ * Donna — useHealthMonitor hook
  * Subscribes to health_update WebSocket events and exposes the latest snapshot.
  */
 

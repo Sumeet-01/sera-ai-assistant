@@ -1,5 +1,5 @@
 """
-S.E.R.A. OS — Desktop Automation
+Donna OS — Desktop Automation
 PyAutoGUI-based desktop control with safety controls.
 """
 
@@ -34,7 +34,7 @@ class DesktopAutomation:
         except Exception as e:
             logger.warning("PyAutoGUI init failed: {}", e)
 
-    async def screenshot(self, path: str = "/tmp/sera_desktop.png") -> str:
+    async def screenshot(self, path: str = "/tmp/donna_desktop.png") -> str:
         """Take a desktop screenshot."""
         if not self._available:
             return "Desktop automation not available."

@@ -1,5 +1,5 @@
 """
-S.E.R.A. OS — Ollama Client
+Donna OS — Ollama Client
 Local-first LLM inference through Ollama HTTP API.
 Handles model selection, health checks, and streaming.
 """

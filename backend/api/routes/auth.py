@@ -1,5 +1,5 @@
 """
-S.E.R.A. OS — Auth Routes
+Donna OS — Auth Routes
 Token verification and user profiles, backed by local PostgreSQL.
 """
 
@@ -44,8 +44,8 @@ async def get_profile(user: dict = Depends(get_current_user)):
         user_uuid = parse_uuid(user["id"])
         await ensure_profile(
             db, user_uuid,
-            user.get("email", "dev@sera.local"),
-            (user.get("email", "dev").split("@")[0] or "SERA User"),
+            user.get("email", "dev@donna.local"),
+            (user.get("email", "dev").split("@")[0] or "DONNA User"),
         )
         row = await db.fetchrow("SELECT * FROM profiles WHERE id = $1", user_uuid)
         if row is None:  # in-memory fallback cannot read back
@@ -73,7 +73,7 @@ async def update_profile(
     db = await get_db()
     try:
         user_uuid = parse_uuid(user["id"])
-        await ensure_profile(db, user_uuid, user.get("email", "dev@sera.local"))
+        await ensure_profile(db, user_uuid, user.get("email", "dev@donna.local"))
         set_clauses, params = [], []
         for field in ("display_name", "avatar_url", "preferences"):
             if field not in updates:

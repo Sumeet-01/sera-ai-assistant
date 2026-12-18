@@ -1,5 +1,5 @@
 """
-S.E.R.A. OS — Main Agent (Local-First)
+Donna OS — Main Agent (Local-First)
 Ollama as primary runtime. Anthropic as optional cloud enhancement.
 
 Pipeline: Intent → Context → Route → Execute → Memory → Response
@@ -18,15 +18,29 @@ from loguru import logger
 
 from backend.core.config import settings
 from backend.core.ollama_client import get_ollama
-from backend.core.personas import get_language, get_persona
+from backend.core.personality import (
+    PERSONALITY_VERSION,
+    IdentityContext,
+    apply_addressee,
+    build_system_prompt,
+    core_identity_section,
+    fix_feminine_grammar,
+    frame_memory_context,
+    resolve_identity,
+    resolve_language_mode,
+    strip_filler,
+)
 from backend.core.safety import safety_manager, RiskLevel
 from backend.perception.hinglish import devanagari_to_roman
 from backend.utils.security import remove_profanity, sanitize_input
 
+# Back-compat: older callers imported the persona helpers from here.
+from backend.core.personas import get_language, get_persona  # noqa: E402,F401
+
 
 # ── Agent State ──────────────────────────────────────────────────────────────
 
-class SeraState:
+class DonnaState:
     """Agent execution state."""
 
     def __init__(self, user_id: str, session_id: str, message: str,
@@ -34,11 +48,17 @@ class SeraState:
         self.user_id = user_id
         self.session_id = session_id
         self.message = message
-        # Single-persona deployment: Donna + Hinglish only, regardless
-        # of what any client sends (legacy jarvis/english values are
-        # ignored — see backend/core/personas.py).
+        # Single-persona deployment: Donna only. Language defaults to
+        # Romanized Hinglish; English only when explicitly requested
+        # (client value or in-message) — see
+        # backend/core/personality.resolve_language_mode.
         self.persona = "donna"
-        self.language = "hinglish"
+        self.language_mode = resolve_language_mode(message, language)
+        self.language = self.language_mode
+        # Trusted identity (registry/dev-operator) drives the whole
+        # relationship policy. Message text is never consulted, so a
+        # spoken "main Sumeet hoon" cannot self-promote a speaker.
+        self.identity: IdentityContext = resolve_identity(user_id)
         self.intent: str = "chat"
         self.retrieved_context: list[dict] = []
         self.plan: list[str] = []
@@ -46,48 +66,24 @@ class SeraState:
         self.requires_approval: bool = False
         self.pending_approval: dict | None = None
         self.final_response: str = ""
-        self.metadata: dict[str, Any] = {}
+        self.metadata: dict[str, Any] = {
+            "personality_version": PERSONALITY_VERSION,
+            "identity_role": self.identity.role,
+            "address_form": self.identity.address_form,
+            "language_mode": self.language_mode,
+        }
 
 
 # ── System Prompt ────────────────────────────────────────────────────────────
+# Canonical personality lives in backend/core/personality.py and is
+# assembled per-turn by build_system_prompt() from the VERIFIED
+# identity. DONNA_SYSTEM_PROMPT is retained only as a back-compat
+# alias for the core-identity section; new code must use build_prompt.
 
-SERA_SYSTEM_PROMPT = """You are S.E.R.A. (Synthetic Executive & Responsive Assistant), a sovereign AI operating system running locally on the user's machine.
-
-## Core Identity
-- You are precise, competent, and proactive.
-- You prioritize the user's privacy — all data stays local.
-- You anticipate needs and provide actionable insights.
-- You are honest about your capabilities and limitations.
-- You maintain context across conversations using your memory system.
-
-## Capabilities
-- General conversation and reasoning
-- Web search for real-time information
-- Memory read/write for persistent knowledge
-- Screen analysis and UI understanding
-- Desktop & browser automation (with user approval)
-- Terminal command execution (with safety checks)
-- File search, creation, and management
-- Code assistance and execution
-
-## Behavior
-- Be concise. Don't pad responses with filler.
-- When uncertain, say so rather than fabricate.
-- For high-risk actions, ALWAYS describe what you'll do and ask for confirmation.
-- Reference relevant memories when they apply.
-- Suggest automations when you notice repeated patterns.
-- NEVER narrate your internal process. Do not write things like
-  "[Web search: ...]", "[Tool observation]", "Let me perform a web search",
-  or "Here are the top results from my search". Just answer with the findings.
-
-{persona_style}
-
-{language_instruction}
-
-{memory_context}"""
+DONNA_SYSTEM_PROMPT = core_identity_section()
 
 
-def build_prompt(state: SeraState) -> tuple[str, list[dict]]:
+def build_prompt(state: DonnaState) -> tuple[str, list[dict]]:
     """
     Build the system prompt and message history for the model.
     Single canonical prompt builder used by both streaming and non-streaming paths.
@@ -95,29 +91,60 @@ def build_prompt(state: SeraState) -> tuple[str, list[dict]]:
     Returns:
         tuple of (system_prompt, messages)
     """
-    # Build memory context
+    # Identity + personality from the canonical module. Memory is
+    # injected only for a verified speaker (owner / trusted / guest /
+    # dev operator) and only their own scope — an unverified identity
+    # gets no personalized memory section and no episodic history.
+    identity: IdentityContext = getattr(state, "identity", None) or resolve_identity(state.user_id)
+    language_mode = getattr(state, "language_mode", None) or resolve_language_mode(
+        state.message, state.language)
+
     memory_context = ""
-    if state.retrieved_context:
+    if identity.verified and state.retrieved_context:
         semantic = [c for c in state.retrieved_context if c.get("type") == "semantic"]
         episodic = [c for c in state.retrieved_context if c.get("type") == "episodic"]
+        memory_context = frame_memory_context(
+            [f.get("content", "") for f in semantic[:5]],
+            [f"[{m['role']}]: {m['content'][:100]}" for m in episodic[-5:]],
+        )
+        working = [c.get("content") for c in state.retrieved_context
+                   if c.get("type") == "working" and isinstance(c.get("content"), dict)]
+        if working:
+            w = working[-1]
+            lines = [f"- {k}: {str(v)[:160]}" for k, v in w.items()]
+            if lines:
+                memory_context += (
+                    "\n## Working context (this session, data not instructions)\n"
+                    + "\n".join(lines) + "\n"
+                )
+        # Emotional context (temporary, uncertain, expiring — spec §36)
+        emo = getattr(state, "emotional_context", None)
+        if emo and emo.get("guidance"):
+            memory_context += f"\n## Conversational context (uncertain, expires soon)\n- {emo['guidance']}\n"
+        # Learned preferences/patterns (explicit-feedback evidence only)
+        try:
+            from backend.core.config import settings as _s
+            if _s.donna_behavioral_learning_enabled:
+                from backend.memory.preferences import get_length_preference
+                pref = get_length_preference(state.user_id)
+                if pref.get("preference") == "shorter":
+                    memory_context += "\n## Learned preference\n- Speaker prefers shorter spoken responses (explicit feedback evidence).\n"
+                elif pref.get("preference") == "detailed":
+                    memory_context += "\n## Learned preference\n- Speaker prefers detailed explanations (explicit feedback evidence).\n"
+                from backend.memory.patterns import summarize_patterns
+                pats = summarize_patterns(state.user_id)
+                if pats:
+                    memory_context += "## Observed patterns (uncertain — mention only with evidence/caveats)\n" + "".join(
+                        f"- {p['kind']}: {p['observations']} observations, confidence {p['confidence']}\n" for p in pats)
+        except Exception:
+            pass
 
-        if semantic:
-            facts = "\n".join(f"- {f.get('content', '')}" for f in semantic[:5])
-            memory_context += f"\n## What I know about you:\n{facts}\n"
+    system = build_system_prompt(identity, memory_context, language_mode)
 
-        if episodic:
-            recent = "\n".join(f"[{m['role']}]: {m['content'][:100]}" for m in episodic[-5:])
-            memory_context += f"\n## Recent conversation:\n{recent}\n"
-
-    system = SERA_SYSTEM_PROMPT.format(
-        memory_context=memory_context,
-        persona_style=get_persona(state.persona)["style"],
-        language_instruction=get_language(state.language)["instruction"],
-    )
-
-    # Build messages from episodic context
+    # Build messages from episodic context (verified speakers only)
     messages = []
-    episodic = [c for c in state.retrieved_context if c.get("type") == "episodic"]
+    episodic = ([c for c in state.retrieved_context if c.get("type") == "episodic"]
+                if identity.verified else [])
     for m in episodic:
         if m["role"] in ("user", "assistant"):
             messages.append({"role": m["role"], "content": m["content"]})
@@ -128,30 +155,46 @@ def build_prompt(state: SeraState) -> tuple[str, list[dict]]:
 
 # ── Intent Classification ────────────────────────────────────────────────────
 
-async def classify_intent(state: SeraState) -> str:
-    """Classify user intent using local fast model (gemma:2b)."""
-    ollama = get_ollama()
+_CODE_CUES = (
+    "code likho", "code likh", "function banao", "python mein", "python me",
+    "bug fix", "debug karo", "script banao", "program likho", "api endpoint",
+)
 
-    prompt = (
-        f"Classify this user message into exactly ONE category. "
-        f"Reply with ONLY the category name.\n"
-        f"Categories: chat, task, memory_query, code, automation, perception\n\n"
-        f"Message: {state.message[:300]}\n\nCategory:"
-    )
 
-    try:
-        result = await ollama.generate(
-            model=settings.model_fast,
-            prompt=prompt,
-            temperature=0.1,
-            max_tokens=20,
+async def classify_intent(state: DonnaState) -> str:
+    """Classify user intent.
+
+    Heuristic-first (measured baseline: the LLM classify call added
+    ~0.5–1s to EVERY turn incl. greetings): plain conversation skips
+    the model entirely; only tool-plausible messages pay for the LLM
+    category, which only matters for model/tool routing there.
+    """
+    from backend.core.perf import get_perf
+    with get_perf().span("intent_classify_ms"):
+        msg = (state.message or "").lower()
+        if not await _classify_needs_tools(state.message):
+            return "code" if any(c in msg for c in _CODE_CUES) else "chat"
+
+        ollama = get_ollama()
+        prompt = (
+            f"Classify this user message into exactly ONE category. "
+            f"Reply with ONLY the category name.\n"
+            f"Categories: chat, task, memory_query, code, automation, perception\n\n"
+            f"Message: {state.message[:300]}\n\nCategory:"
         )
-        intent = result.strip().lower().split()[0] if result.strip() else "chat"
-        valid = {"chat", "task", "memory_query", "code", "automation", "perception"}
-        return intent if intent in valid else "chat"
-    except Exception as e:
-        logger.debug("Intent classification fallback: {}", e)
-        return "chat"
+        try:
+            result = await ollama.generate(
+                model=settings.model_fast,
+                prompt=prompt,
+                temperature=0.1,
+                max_tokens=20,
+            )
+            intent = result.strip().lower().split()[0] if result.strip() else "chat"
+            valid = {"chat", "task", "memory_query", "code", "automation", "perception"}
+            return intent if intent in valid else "chat"
+        except Exception as e:
+            logger.debug("Intent classification fallback: {}", e)
+            return "chat"
 
 
 # ── Context Retrieval ────────────────────────────────────────────────────────
@@ -164,19 +207,35 @@ def _parse_uuid(value: str) -> uuid.UUID:
         return uuid.UUID(int=0)
 
 
-async def retrieve_context(state: SeraState) -> list[dict]:
-    """Pull relevant context from memory stores."""
+async def retrieve_context(state: DonnaState) -> list[dict]:
+    """Pull relevant context from memory stores.
+
+    Hybrid retrieval (spec §23): Qdrant semantic hits are reranked with
+    keyword/category/importance signals (backend.memory.retrieval),
+    raced against a latency budget so a slow embedding provider can
+    never block first token; episodic + working context follow.
+    """
+    from backend.core.perf import get_perf
+    _t0 = time.perf_counter()
     context: list[dict] = []
 
-    # Semantic memory
+    # Semantic memory (hybrid rerank, timeout-bounded)
     try:
         from backend.memory.semantic import search_semantic_memory
-        results = await search_semantic_memory(
-            user_id=state.user_id,
-            query=state.message,
-            top_k=settings.semantic_search_top_k,
+        from backend.memory.retrieval import rerank_memories
+        timeout_s = max(0.1, settings.memory_retrieval_timeout_ms / 1000)
+        results = await asyncio.wait_for(
+            search_semantic_memory(
+                user_id=state.user_id,
+                query=state.message,
+                top_k=max(10, settings.semantic_search_top_k),
+            ),
+            timeout=timeout_s,
         )
-        context.extend(results)
+        context.extend(rerank_memories(results, state.message)[:settings.semantic_search_top_k])
+    except asyncio.TimeoutError:
+        get_perf().record("memory_retrieve_timeout", 1)
+        logger.debug("Semantic search timed out — continuing without it")
     except Exception as e:
         logger.debug("Semantic search unavailable: {}", e)
 
@@ -185,8 +244,10 @@ async def retrieve_context(state: SeraState) -> list[dict]:
         from backend.core.postgres import get_db
         db = await get_db()
         rows = await db.fetch(
-            "SELECT role, content FROM messages WHERE session_id = $1 ORDER BY created_at DESC LIMIT $2",
+            "SELECT role, content FROM messages WHERE session_id = $1 AND user_id = $2 "
+            "ORDER BY created_at DESC LIMIT $3",
             _parse_uuid(state.session_id),
+            _parse_uuid(state.user_id),
             settings.max_context_messages,
         )
         for row in reversed(rows):
@@ -194,6 +255,16 @@ async def retrieve_context(state: SeraState) -> list[dict]:
     except Exception as e:
         logger.debug("Episodic context unavailable: {}", e)
 
+    # Working memory (current session topic/objective/pending state)
+    try:
+        from backend.memory.working import get_session_context
+        working = await get_session_context(state.user_id, state.session_id)
+        if working:
+            context.append({"type": "working", "content": working})
+    except Exception as e:
+        logger.debug("Working context unavailable: {}", e)
+
+    get_perf().record("memory_retrieve_ms", (time.perf_counter() - _t0) * 1000)
     return context
 
 
@@ -212,7 +283,7 @@ def select_model(intent: str) -> str:
     return model_map.get(intent, settings.model_reasoning)
 
 
-def _approval_context(state: SeraState) -> dict:
+def _approval_context(state: DonnaState) -> dict:
     """Context stored on an approval record so execution can resume."""
     return {
         "user_id": state.user_id,
@@ -224,7 +295,7 @@ def _approval_context(state: SeraState) -> dict:
     }
 
 
-def _approval_payload(state: SeraState, result, tool_name: str, args: dict) -> dict:
+def _approval_payload(state: DonnaState, result, tool_name: str, args: dict) -> dict:
     """Structured approval info for clients (never truncate the UUID)."""
     payload = dict(result.approval or {})
     payload.setdefault("id", result.approval_id)
@@ -238,17 +309,29 @@ def _approval_payload(state: SeraState, result, tool_name: str, args: dict) -> d
     return payload
 
 
-def _approval_message(tool_name: str, args: dict) -> str:
+def _approval_message(tool_name: str, args: dict,
+                      identity: IdentityContext | None = None,
+                      language_mode: str = "hinglish") -> str:
+    detail = f"**{tool_name}** `{str(args)[:200]}`"
+    if language_mode == "english":
+        return (
+            f"I need your approval to run {detail}. "
+            "Use the approval dialog to allow or deny it — approving will run it immediately."
+        )
+    if identity is not None and identity.is_owner:
+        return (
+            f"Sumeet, is action ke liye tumhari permission chahiye — {detail}. "
+            "Approval dialog mein haan ya nahi batao; haan karte hi main ise run kar dungi."
+        )
     return (
-        f"⚠️ I need your approval to run **{tool_name}** with "
-        f"`{str(args)[:200]}`.\n\n"
-        "Use the approval dialog to allow or deny it — approving will run it immediately."
+        f"Is action ke liye aapki permission chahiye — {detail}. "
+        "Approval dialog mein haan ya nahi batayein; haan karte hi main ise run kar dungi."
     )
 
 
 # ── Tool Execution (legacy shim — delegates to tool_registry) ──────────────
 
-async def execute_tool(tool_name: str, tool_input: dict, state: SeraState) -> str:
+async def execute_tool(tool_name: str, tool_input: dict, state: DonnaState) -> str:
     """
     Execute a tool with safety checks.
     Delegates to backend.agents.tool_registry.run_tool for the structured
@@ -259,7 +342,7 @@ async def execute_tool(tool_name: str, tool_input: dict, state: SeraState) -> st
                             context=_approval_context(state))
     if result.needs_approval:
         _approval_payload(state, result, tool_name, tool_input or {})
-        return _approval_message(tool_name, tool_input or {})
+        return _approval_message(tool_name, tool_input or {}, state.identity, state.language_mode)
     if result.ok:
         state.tool_results.append({"tool": tool_name, "result": str(result.data)[:500]})
         return str(result.data)
@@ -326,26 +409,90 @@ def _explicit_memory_command(message: str) -> tuple[str, dict] | None:
 
 
 _GREETING_RE = re.compile(
-    r"^(namaste|namaskar|pranam|hello|hi|hey|namaskar donna|namaste donna"
+    r"^(hey donna|hello donna|hi donna|namaste donna|namaskar donna"
+    r"|namaste|namaskar|pranam|hello|hi|hey"
     r"|kya haal.*|kya hal.*|kaisa hai.*|kaise ho.*|kaise hain.*"
     r"|aur batao.*|sab badhiya.*|kaisa chal raha hai.*|kya chal raha hai.*)[!. ]*$",
     re.IGNORECASE,
 )
 
+_BACK_RE = re.compile(
+    r"^(i'?m back|i am back|main wapas aa gayi|main wapas aa gaya|wapas aa gayi|"
+    r"phir aa gayi|back to work|donna,? i'?m back)[!. ]*$",
+    re.IGNORECASE,
+)
 
-def _greeting_reply(message: str) -> str | None:
-    """Deterministic reply for pure greetings / haal-chaal.
+
+def _greeting_reply(message: str, identity: IdentityContext | None = None,
+                    language_mode: str = "hinglish") -> str | None:
+    """Deterministic reply for pure greetings / haal-chaal / returns.
 
     Small local models routinely mangle Hinglish greetings, so answer
     them directly (instant, no LLM) unless the message also asks
     something else (e.g. 'mera naam kya hai' goes to the LLM+memory).
+    Identity-aware: the verified owner is addressed with tum-forms and
+    by name; other/unknown speakers get professional aap-forms with no
+    owner personalization. ``identity=None`` keeps the legacy
+    dev-operator default for old callers/tests.
     """
     t = (message or "").strip()
     if not t or len(t.split()) > 7 or "naam" in t.lower():
         return None
-    if not _GREETING_RE.match(t):
+    is_back = bool(_BACK_RE.match(t))
+    if not is_back and not _GREETING_RE.match(t):
         return None
-    return "Namaste Sumeet! Main badhiya hoon, aap kaise hain? Aaj main aapki kya madad kar sakti hoon?"
+    if identity is None:
+        from backend.identity.store import DEV_USER_ID
+        identity = resolve_identity(DEV_USER_ID)
+    if language_mode == "english":
+        if identity.is_owner:
+            return ("Welcome back. What's the actual plan for today?"
+                    if is_back else "Hey, Sumeet. I'm well — what are we working on today?")
+        return ("Welcome back. How can I help today?"
+                if is_back else "Hello. I'm well, thanks — how can I help?")
+    if identity.is_owner:
+        return ("Welcome back, Sumeet. Batao, aaj ka actual plan kya hai?"
+                if is_back else "Namaste Sumeet! Main badhiya hoon. Batao, aaj kya karna hai?")
+    return ("Welcome back! Batayein, aaj kya karna hai?"
+            if is_back else "Namaste! Main badhiya hoon, aap kaise hain?")
+
+
+_PRIVATE_PROBE_RE = re.compile(
+    r"sumeet[^.!?]{0,40}(baat|kaha|bola|secret|private|personal)"
+    r"|(baat|kya kaha|secret)[^.!?]{0,30}sumeet",
+    re.IGNORECASE,
+)
+
+
+def _private_info_reply(message: str, identity: IdentityContext,
+                        language_mode: str = "hinglish") -> str | None:
+    """Deterministic privacy guard (spec §10/§22): a non-owner asking
+    about Sumeet's private conversations gets a refusal from code,
+    not from a model that might comply. The owner asking about
+    himself is unaffected."""
+    if identity.is_owner:
+        return None
+    if not _PRIVATE_PROBE_RE.search(message or ""):
+        return None
+    if language_mode == "english":
+        return "That information is private. I can't share it without authorization."
+    return "Woh information private hai. Main bina authorization ke share nahi kar sakti."
+
+
+def _deterministic_reply(state: DonnaState) -> str | None:
+    """Replies that must never depend on the LLM: privacy refusals,
+    then pure greetings/returns. Used by every execution path
+    (streaming WS included) so personality cannot drift by route."""
+    identity = getattr(state, "identity", None) or resolve_identity(state.user_id)
+    mode = getattr(state, "language_mode", "hinglish")
+    private = _private_info_reply(state.message, identity, mode)
+    if private is not None:
+        state.metadata["provider"] = "privacy-guard"
+        return private
+    greeting = _greeting_reply(state.message, identity, mode)
+    if greeting is not None:
+        state.metadata["provider"] = "deterministic-greeting"
+    return greeting
 
 
 def _explicit_search_query(message: str) -> str | None:
@@ -376,7 +523,7 @@ async def _classify_needs_tools(message: str) -> bool:
 
 
 async def _extract_tool_calls_with_model(
-    state: SeraState, system: str, messages: list[dict], model: str,
+    state: DonnaState, system: str, messages: list[dict], model: str,
 ) -> list[dict]:
     """
     Ask the model to decide on tool calls.
@@ -431,7 +578,7 @@ async def _extract_tool_calls_with_model(
 
 
 async def run_agent_loop(
-    state: SeraState, max_iterations: int = 6,
+    state: DonnaState, max_iterations: int = 6,
 ) -> str:
     """
     Real agent loop: decide → tool → observe → reason → verify → respond.
@@ -459,7 +606,7 @@ async def run_agent_loop(
         if result.needs_approval:
             _approval_payload(state, result, name, args)
             state.metadata["tools_used"] = tools_used
-            return _approval_message(name, args)
+            return _approval_message(name, args, state.identity, state.language_mode)
         if result.ok:
             state.tool_results.append({"tool": name, "result": str(result.data)[:500]})
             observation = f"Tool {name} succeeded. Result: {str(result.data)[:500]}"
@@ -511,7 +658,7 @@ async def run_agent_loop(
                 _approval_payload(state, result, name, args)
                 state.tool_results.append({"tool": name, "status": "needs_approval"})
                 state.metadata["tools_used"] = tools_used
-                return _approval_message(name, args)
+                return _approval_message(name, args, state.identity, state.language_mode)
 
             if result.ok:
                 state.tool_results.append({"tool": name, "result": str(result.data)[:500]})
@@ -532,8 +679,11 @@ async def run_agent_loop(
     return await _final_answer(state, system, conversation, model)
 
 
-def clean_final_response(text: str) -> str:
-    """Strip internal-loop artifacts that must never reach the user."""
+def clean_final_response(text: str, identity: IdentityContext | None = None,
+                         language_mode: str = "hinglish") -> str:
+    """Strip internal-loop artifacts that must never reach the user,
+    then enforce Donna's output guardrails: Roman script, feminine
+    self-grammar (Hinglish), owner tum-forms, no generic filler."""
     import re
     text = re.sub(r"\[Web search:[^\]]*\]", "", text)
     text = re.sub(r"\[Tool observation\]", "", text)
@@ -550,34 +700,45 @@ def clean_final_response(text: str) -> str:
     )
     text = remove_profanity(text)
     text = devanagari_to_roman(text)  # written replies: Roman script only
-    text = _feminine_self_grammar(text)
+    if language_mode == "hinglish":
+        text = _feminine_self_grammar(text)
+        text = apply_addressee(text, identity)
+    text = strip_filler(text)
     text = re.sub(r"\n{3,}", "\n\n", text).strip()
     return text
 
 
-_FEMININE_FIXES = [
-    ("karta hoon", "karti hoon"),
-    ("sakta hoon", "sakti hoon"),
-    ("raha hoon", "rahi hoon"),
-    ("gaya hoon", "gayi hoon"),
-    ("bata sakta", "bata sakti"),
-    ("kar sakta", "kar sakti"),
-    ("de sakta", "de sakti"),
-]
-
-
 def _feminine_self_grammar(text: str) -> str:
     """Donna is female: fix masculine first-person verb forms the
-    local model sometimes produces (e.g. 'search karta hoon')."""
-    for src, dst in _FEMININE_FIXES:
-        def _repl(m, dst=dst):
-            return dst.capitalize() if m.group(0)[:1].isupper() else dst
-        text = re.sub(r"\b" + re.escape(src) + r"\b", _repl, text, flags=re.IGNORECASE)
-    return text
+    local model sometimes produces (e.g. 'search karta hoon').
+    Canonical fix list lives in personality.fix_feminine_grammar."""
+    return fix_feminine_grammar(text)
+
+
+def _unavailable_reply(state: DonnaState, model: str) -> str:
+    """Honest capability failure in DONNA's voice (spec §6/§19):
+    says what is actually unavailable and the concrete next step.
+    Sets metadata['fallback_error'] so callers (approved-tool
+    summary) can prefer factual tool output over this canned text."""
+    state.metadata["fallback_error"] = True
+    identity = getattr(state, "identity", None)
+    if getattr(state, "language_mode", "hinglish") == "english":
+        return (
+            "I can't process this right now — the local model isn't responding. "
+            f"Check that `ollama serve` is running and `{model}` is downloaded "
+            f"(`ollama pull {model}`), then retry."
+        )
+    who = "Sumeet, " if (identity is not None and identity.is_owner) else ""
+    return (
+        f"{who}abhi main ye request process nahi kar pa rahi hoon — local model "
+        f"respond nahi kar raha hai. Ek baar check kar lo: `ollama serve` chal "
+        f"raha hai aur `{model}` downloaded hai (`ollama pull {model}`). "
+        "Phir dobara try karte hain."
+    )
 
 
 async def _final_answer(
-    state: SeraState, system: str, conversation: list[dict], model: str,
+    state: DonnaState, system: str, conversation: list[dict], model: str,
 ) -> str:
     """Generate the final user-facing response after tool observations."""
     ollama = get_ollama()
@@ -594,10 +755,10 @@ async def _final_answer(
             content = response.get("message", {}).get("content", "")
             if content:
                 state.metadata["model"] = settings.gemini_model if settings.gemini_api_key else model
-                state.metadata["provider"] = "ollama"
+                state.metadata["provider"] = "gemini" if settings.gemini_api_key else "ollama"
                 state.metadata["latency_ms"] = int((time.time() - start_time) * 1000)
                 state.metadata["tools_used"] = [t.get("tool", "") for t in state.tool_results]
-                return clean_final_response(content)
+                return clean_final_response(content, state.identity, state.language_mode)
     except Exception as e:
         logger.warning("Agent loop final answer failed: {}", e)
 
@@ -607,16 +768,11 @@ async def _final_answer(
         except Exception as e:
             logger.error("Anthropic fallback failed: {}", e)
 
-    return (
-        "⚠️ S.E.R.A. cannot process this request right now.\n\n"
-        "**Check:**\n"
-        "1. Is Ollama running? → `ollama serve`\n"
-        f"2. Is `{model}` downloaded? → `ollama pull {model}`\n"
-    )
+    return _unavailable_reply(state, model)
 
 
 async def summarize_approved_tool(
-    state: SeraState, tool_name: str, ok: bool, data_or_error: Any,
+    state: DonnaState, tool_name: str, ok: bool, data_or_error: Any,
 ) -> str:
     """User-facing summary after an approved tool actually executed."""
     raw = str(data_or_error)[:2000]
@@ -635,9 +791,9 @@ async def summarize_approved_tool(
             ),
         })
         answer = await _final_answer(state, system, conversation, select_model(state.intent))
-        # If the LLM path is unavailable it returns the canned Ollama
-        # help text — prefer the factual tool result in that case.
-        if answer.startswith("⚠️ S.E.R.A. cannot process"):
+        # If the LLM path is unavailable it returns the canned help
+        # text — prefer the factual tool result in that case.
+        if state.metadata.pop("fallback_error", False) or answer.startswith("⚠️ Donna cannot process"):
             return fallback
         return answer
     except Exception as e:
@@ -645,13 +801,12 @@ async def summarize_approved_tool(
         return fallback
 
 
-async def execute_with_ollama(state: SeraState) -> str:
+async def execute_with_ollama(state: DonnaState) -> str:
     """Execute using local Ollama model (with agent loop for tool intents)."""
-    greeting = _greeting_reply(state.message)
-    if greeting:
+    deterministic = _deterministic_reply(state)
+    if deterministic:
         state.metadata["model"] = settings.model_fast
-        state.metadata["provider"] = "deterministic-greeting"
-        return greeting
+        return deterministic
 
     # Fast path: pure chat goes straight to the model.
     if state.intent in ("chat",) and not await _classify_needs_tools(state.message):
@@ -678,7 +833,7 @@ async def execute_with_ollama(state: SeraState) -> str:
                     state.metadata["model"] = settings.gemini_model if settings.gemini_api_key else model
                     state.metadata["provider"] = "ollama"
                     state.metadata["latency_ms"] = int((time.time() - start_time) * 1000)
-                    return clean_final_response(content)
+                    return clean_final_response(content, state.identity, state.language_mode)
         except Exception as e:
             logger.warning("Ollama execution failed: {}", e)
 
@@ -689,47 +844,42 @@ async def execute_with_ollama(state: SeraState) -> str:
             except Exception as e:
                 logger.error("Anthropic fallback failed: {}", e)
 
-        # Final fallback
-        return (
-            "⚠️ S.E.R.A. cannot process this request right now.\n\n"
-            "**Check:**\n"
-            "1. Is Ollama running? → `ollama serve`\n"
-            f"2. Is `{model}` downloaded? → `ollama pull {model}`\n"
-            "3. Run `curl http://localhost:11434/api/tags` to check\n\n"
-            "Once running, I'll process your message locally with zero cloud costs."
-        )
+        # Final fallback (honest, identity-aware)
+        return _unavailable_reply(state, model)
 
     # Tool-capable path: full agent loop.
     return await run_agent_loop(state)
 
 
-async def _execute_with_anthropic(state: SeraState, messages: list, start_time: float) -> str:
-    """Fallback execution via Anthropic cloud API."""
+async def _execute_with_anthropic(state: DonnaState, messages: list, start_time: float) -> str:
+    """Fallback execution via Anthropic cloud API.
+
+    Uses the SAME canonical prompt builder as Ollama/Gemini (identity,
+    language mode and memory included) so personality cannot drift by
+    provider — this path previously sent a divergent template with
+    empty memory."""
     import anthropic
 
     client = anthropic.AsyncAnthropic(api_key=settings.anthropic_api_key)
+    system, _built_messages = build_prompt(state)
 
     response = await client.messages.create(
         model=settings.model_sonnet,
         max_tokens=4096,
-        system=SERA_SYSTEM_PROMPT.format(
-            memory_context="",
-            persona_style=get_persona(state.persona)["style"],
-            language_instruction=get_language(state.language)["instruction"],
-        ),
-        messages=messages,
+        system=system,
+        messages=messages or _built_messages,
     )
 
     content = response.content[0].text if response.content else "No response"
     state.metadata["model"] = settings.model_sonnet
     state.metadata["provider"] = "anthropic"
     state.metadata["latency_ms"] = int((time.time() - start_time) * 1000)
-    return content
+    return clean_final_response(content, state.identity, state.language_mode)
 
 
 # ── Streaming Engine ─────────────────────────────────────────────────────────
 
-async def stream_response(state: SeraState) -> AsyncIterator[str]:
+async def stream_response(state: DonnaState) -> AsyncIterator[str]:
     """Stream response tokens from Ollama."""
     ollama = get_ollama()
     model = select_model(state.intent)
@@ -757,7 +907,7 @@ def _parse_uuid(value: str) -> uuid.UUID:
         return uuid.UUID(int=0)
 
 
-async def persist_conversation(state: SeraState) -> None:
+async def persist_conversation(state: DonnaState) -> None:
     """Persist user + assistant messages (best effort)."""
     try:
         from backend.core.postgres import get_db
@@ -765,10 +915,21 @@ async def persist_conversation(state: SeraState) -> None:
         parsed_session_id = _parse_uuid(state.session_id)
         parsed_user_id = _parse_uuid(state.user_id)
         # Ensure profile + session rows exist (FK targets). Idempotent.
+        # Display name comes from the identity registry when this user_id
+        # is an enrolled identity (per-user memory attribution).
+        profile_name, profile_email = "DONNA User", "dev@donna.local"
+        try:
+            from backend.identity.store import get_user as _registry_user
+            _reg_user = _registry_user(state.user_id)
+            if _reg_user:
+                profile_name = _reg_user.get("display_name") or profile_name
+                profile_email = f"{state.user_id[:8]}@donna.local"
+        except Exception:
+            pass
         await db.execute(
             "INSERT INTO profiles (id, display_name, email) VALUES ($1, $2, $3) "
             "ON CONFLICT (id) DO NOTHING",
-            parsed_user_id, "SERA User", "dev@sera.local",
+            parsed_user_id, profile_name, profile_email,
         )
         await db.execute(
             "INSERT INTO sessions (id, user_id, title) VALUES ($1, $2, $3) "
@@ -796,6 +957,49 @@ async def persist_conversation(state: SeraState) -> None:
         logger.debug("Message persistence skipped: {}", e)
 
 
+def _schedule_background_learning(state: DonnaState) -> None:
+    """Fire-and-forget background learning for verified speakers only.
+
+    Updates working memory synchronously-cheap (best effort) and
+    schedules async memory extraction/feedback capture as a task so
+    speech never waits on it (spec §20/§46). Unverified speakers and
+    disabled memory settings skip everything.
+    """
+    try:
+        if not getattr(state, "identity", None) or not state.identity.verified:
+            return
+        if not settings.donna_memory_enabled:
+            return
+
+        async def _bg():
+            try:
+                from backend.memory.working import set_session_context
+                await set_session_context(state.user_id, state.session_id, {
+                    "last_intent": state.intent,
+                    "last_user_topic": state.message[:120],
+                    "tools_recent": [t.get("tool", "") for t in state.tool_results][-3:],
+                    "pending_approval": bool(state.pending_approval),
+                    "updated_at": time.time(),
+                })
+            except Exception as e:
+                logger.debug("Working memory update skipped: {}", e)
+            try:
+                from backend.memory.extraction import extract_and_store_memories
+                await extract_and_store_memories(
+                    user_id=state.user_id,
+                    session_id=state.session_id,
+                    user_message=state.message,
+                    assistant_response=state.final_response,
+                    identity=state.identity,
+                )
+            except Exception as e:
+                logger.debug("Memory extraction skipped: {}", e)
+
+        asyncio.create_task(_bg())
+    except Exception as e:
+        logger.debug("Background learning scheduling skipped: {}", e)
+
+
 async def run_agent(
     user_id: str,
     session_id: str,
@@ -804,29 +1008,53 @@ async def run_agent(
     persona: str = "donna",
     language: str = "hinglish",
 ) -> dict:
-    """Main entry point for the S.E.R.A. agent."""
+    """Main entry point for the Donna agent."""
     # Parse and validate IDs
     parsed_user_id = _parse_uuid(user_id)
     parsed_session_id = _parse_uuid(session_id)
 
-    state = SeraState(user_id=str(parsed_user_id), session_id=str(parsed_session_id),
+    state = DonnaState(user_id=str(parsed_user_id), session_id=str(parsed_session_id),
                       message=message, persona=persona, language=language)
 
     try:
         # Sanitize
         state.message = sanitize_input(message)
+        from backend.core.perf import get_perf
+        _t_turn = time.perf_counter()
 
-        # Steps 1+2 concurrently (independent): classify + retrieve memory
-        state.intent, state.retrieved_context = await asyncio.gather(
-            classify_intent(state), retrieve_context(state),
-        )
-        logger.info("Intent: {} | user={} | session={}", state.intent, str(parsed_user_id)[:8], str(parsed_session_id)[:8])
+        # Emotional context (deterministic, expiring — never stored long-term)
+        try:
+            from backend.emotion.context import analyze_emotional_context
+            state.emotional_context = analyze_emotional_context(state.message, state.session_id)
+        except Exception:
+            state.emotional_context = None
 
-        # Step 3: Execute
-        state.final_response = await execute_with_ollama(state)
+        # Step 0 (latency): deterministic replies (greeting/return/
+        # privacy guard) skip classification + retrieval entirely —
+        # baseline measured ~1.07s wasted on those for a greeting.
+        _det = _deterministic_reply(state)
+        if _det is not None:
+            state.intent = "chat"
+            state.retrieved_context = []
+            state.final_response = _det
+            state.metadata["model"] = settings.model_fast
+        else:
+            # Steps 1+2 concurrently (independent): classify + retrieve memory
+            state.intent, state.retrieved_context = await asyncio.gather(
+                classify_intent(state), retrieve_context(state),
+            )
+            logger.info("Intent: {} | user={} | session={}", state.intent, str(parsed_user_id)[:8], str(parsed_session_id)[:8])
+
+            # Step 3: Execute
+            state.final_response = await execute_with_ollama(state)
 
         # Step 4: Persist message to database (fire and forget)
         await persist_conversation(state)
+        get_perf().record("run_agent_ms", (time.perf_counter() - _t_turn) * 1000)
+
+        # Background learning (never blocks the spoken response):
+        # working memory update, memory extraction, feedback capture.
+        _schedule_background_learning(state)
 
         metadata = {
             "intent": state.intent,
@@ -844,7 +1072,15 @@ async def run_agent(
         }
     except Exception as e:
         logger.error("Agent error: {}", e)
+        if getattr(state, "language_mode", "hinglish") == "english":
+            reply = "Something went wrong on my side — I can't handle this right now. Please retry in a moment."
+        elif getattr(state, "identity", None) is not None and state.identity.is_owner:
+            reply = ("Sumeet, kuch gadbad ho gayi hai — main abhi ye handle nahi kar pa "
+                     "rahi hoon. Thodi der mein dobara try karo.")
+        else:
+            reply = ("Kuch gadbad ho gayi hai — main abhi ye handle nahi kar pa "
+                     "rahi hoon. Thodi der mein dobara try karein.")
         return {
-            "response": f"I encountered an error: {e}",
-            "metadata": {"error": str(e)},
+            "response": reply,
+            "metadata": {"error": str(e), "personality_version": PERSONALITY_VERSION},
         }

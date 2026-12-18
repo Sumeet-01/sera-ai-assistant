@@ -1,6 +1,6 @@
 "use client";
 /**
- * S.E.R.A — Incoming Call Overlay
+ * Donna — Incoming Call Overlay
  * Full-screen animated WS-triggered holographic call intercept UI.
  */
 
@@ -48,16 +48,16 @@ export default function IncomingCall() {
               {[1, 2, 3].map((i) => (
                 <div
                   key={i}
-                  className="absolute inset-0 rounded-full border border-sera-cyan pulse-ring"
+                  className="absolute inset-0 rounded-full border border-donna-cyan pulse-ring"
                   style={{ animationDelay: `${i * 0.4}s` }}
                 />
               ))}
-              <div className="w-20 h-20 rounded-full bg-sera-cyan/10 border border-sera-cyan flex items-center justify-center text-3xl">
+              <div className="w-20 h-20 rounded-full bg-donna-cyan/10 border border-donna-cyan flex items-center justify-center text-3xl">
                 📞
               </div>
             </div>
 
-            <div className="text-[9px] font-mono text-sera-cyan/60 uppercase tracking-widest mb-1">
+            <div className="text-[9px] font-mono text-donna-cyan/60 uppercase tracking-widest mb-1">
               INCOMING CALL
             </div>
             <div className="text-lg font-orbi font-bold glow-text mb-0.5">{call.caller_name}</div>
@@ -68,7 +68,7 @@ export default function IncomingCall() {
                 onClick={intercept}
                 whileHover={{ scale: 1.05 }}
                 whileTap={{ scale: 0.95 }}
-                className="px-4 py-2 rounded-xl bg-sera-cyan/20 border border-sera-cyan text-sera-cyan text-xs font-orbi font-bold"
+                className="px-4 py-2 rounded-xl bg-donna-cyan/20 border border-donna-cyan text-donna-cyan text-xs font-orbi font-bold"
               >
                 INTERCEPT
               </motion.button>
@@ -96,7 +96,7 @@ export default function IncomingCall() {
           <div className="glass px-4 py-2 flex items-center gap-3">
             <span className="w-2 h-2 rounded-full bg-green-400 animate-pulse" />
             <span className="text-xs font-mono text-green-400">
-              S.E.R.A handling call from {call.caller_name}
+              Donna handling call from {call.caller_name}
             </span>
             <button onClick={dismiss} className="text-white/30 hover:text-white ml-2 text-xs">✕</button>
           </div>

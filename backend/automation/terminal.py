@@ -1,5 +1,5 @@
 """
-S.E.R.A. OS — Terminal Automation
+Donna OS — Terminal Automation
 Execute shell commands with safety controls and output capture.
 """
 
@@ -67,7 +67,7 @@ async def execute_command(
     env: dict | None = None,
     skip_safety_check: bool = False,
 ) -> str:
-    """``skip_safety_check`` is only for commands S.E.R.A. itself
+    """``skip_safety_check`` is only for commands Donna itself
     constructs (system_control), whose fixed templates + sanitized
     arguments have already passed the system_control gate. The
     absolute BLOCKED list above always applies."""

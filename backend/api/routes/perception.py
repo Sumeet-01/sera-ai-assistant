@@ -1,22 +1,30 @@
 """
-S.E.R.A. OS — Perception Routes
+Donna OS — Perception Routes
 Endpoints for Speech-to-Text, Text-to-Speech, and Vision/OCR.
 """
 
 from __future__ import annotations
 
 import base64
+import json
 import os
 import re
 import tempfile
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from loguru import logger
+from pydantic import BaseModel
 
 from backend.api.middleware import get_current_user
 from backend.perception.lipsync import get_viseme_payload
 from backend.utils.security import remove_profanity
-from backend.perception.voice import generate_speech, transcribe_audio
+from backend.perception.voice import (
+    _VOCAB_PATH,
+    apply_vocabulary,
+    generate_speech,
+    load_vocabulary,
+    transcribe_audio,
+)
 
 router = APIRouter()
 
@@ -31,12 +39,65 @@ async def speech_to_text(file: UploadFile = File(...), language: str = Form("hi"
         raise HTTPException(status_code=400, detail="File must be an audio file")
 
     audio_bytes = await file.read()
-    result = await transcribe_audio(audio_bytes, language=language or "hi")
+    from backend.core.perf import get_perf
+    with get_perf().span("stt_ms"):
+        result = await transcribe_audio(audio_bytes, language=language or "hi")
 
     if result.get("status") == "error":
         raise HTTPException(status_code=500, detail=result.get("error"))
 
     return result
+
+
+# ── Custom vocabulary (Hex-style) ─────────────────────────────────────────────
+
+class VocabularyEntry(BaseModel):
+    wrong: str
+    right: str
+
+
+class VocabularyPayload(BaseModel):
+    entries: list[VocabularyEntry]
+
+
+@router.get("/vocabulary")
+async def get_vocabulary(user: dict = Depends(get_current_user)):
+    return {"entries": load_vocabulary()}
+
+
+# ── Pronunciation dictionary (§8) ─────────────────────────────────────────────
+
+class PronunciationEntry(BaseModel):
+    term: str
+    spoken_roman: str
+
+
+@router.get("/pronunciation")
+async def get_pronunciation(user: dict = Depends(get_current_user)):
+    from backend.perception.pronunciation import dictionary
+    return {"entries": dictionary()}
+
+
+@router.put("/pronunciation")
+async def put_pronunciation(payload: PronunciationEntry,
+                            user: dict = Depends(get_current_user)):
+    from backend.perception.pronunciation import upsert_correction
+    result = upsert_correction(payload.term, payload.spoken_roman)
+    if not result:
+        raise HTTPException(status_code=400, detail="term and spoken_roman are required")
+    return {"entry": result}
+
+
+@router.put("/vocabulary")
+async def put_vocabulary(payload: VocabularyPayload, user: dict = Depends(get_current_user)):
+    entries = [
+        {"wrong": e.wrong.strip().lower(), "right": e.right.strip()}
+        for e in payload.entries
+        if e.wrong.strip() and e.right.strip()
+    ]
+    _VOCAB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    _VOCAB_PATH.write_text(json.dumps(entries, ensure_ascii=False, indent=2))
+    return {"entries": entries}
 
 
 # ── TTS text preprocessor ─────────────────────────────────────────────────────
@@ -50,7 +111,7 @@ def preprocess_tts_text(text: str, max_sentences: int = 3, max_chars: int = 600)
     3. Never cut in the middle of a word
 
     Design principle: fast first response beats complete coverage.
-    S.E.R.A. should begin speaking within ~1.5s of the response arriving.
+    Donna should begin speaking within ~1.5s of the response arriving.
     """
     if not text:
         return ""
@@ -152,13 +213,17 @@ async def synchronized_text_to_speech(
         # voice is what made pronunciation sound broken.
         speech_text = clean_text
         if resolved_lang.startswith("hi"):
-            from backend.perception.hinglish import hinglish_to_devanagari
-            speech_text = hinglish_to_devanagari(clean_text)
+            # Pronunciation layer (spec §8): dictionary/corrections first,
+            # then transliteration. Display text stays Roman.
+            from backend.perception.pronunciation import full_speech_text
+            speech_text = full_speech_text(clean_text)
             logger.debug("TTS Hinglish->Devanagari: {}", speech_text[:120])
 
-        wav_bytes = await generate_speech(
-            speech_text, voice=resolved_voice, speed=resolved_speed, lang=resolved_lang,
-        )
+        from backend.core.perf import get_perf
+        with get_perf().span("tts_first_audio_ms"):
+            wav_bytes = await generate_speech(
+                speech_text, voice=resolved_voice, speed=resolved_speed, lang=resolved_lang,
+            )
 
         # 3. Viseme generation — write to temp file for Rhubarb
         with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:

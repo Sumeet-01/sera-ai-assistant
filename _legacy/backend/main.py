@@ -1,5 +1,5 @@
 """
-S.E.R.A — Main FastAPI Application
+Donna — Main FastAPI Application
 All routes, WebSocket hub, and lifecycle management.
 
 Endpoints:
@@ -100,7 +100,7 @@ async def lifespan(app: FastAPI):
     await memory_manager.init_db()
     health_monitor.start()
     asyncio.create_task(_health_broadcast_loop())
-    logger.success("S.E.R.A v{} online.", settings.app_version)
+    logger.success("Donna v{} online.", settings.app_version)
     yield
     # Shutdown
     health_monitor.stop()
@@ -108,13 +108,13 @@ async def lifespan(app: FastAPI):
     await search_engine.close()
     from backend.agent_core import ollama_client
     await ollama_client.close()
-    logger.info("S.E.R.A offline.")
+    logger.info("Donna offline.")
 
 
 # ── FastAPI app ───────────────────────────────────────────────────────────────
 
 app = FastAPI(
-    title="S.E.R.A",
+    title="Donna",
     version=settings.app_version,
     lifespan=lifespan,
 )
@@ -216,7 +216,7 @@ async def speak_wav(req: ChatRequest):
     return StreamingResponse(
         iter([wav]),
         media_type="audio/wav",
-        headers={"Content-Disposition": "inline; filename=sera.wav"},
+        headers={"Content-Disposition": "inline; filename=donna.wav"},
     )
 
 

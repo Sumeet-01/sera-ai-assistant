@@ -1,0 +1,29 @@
+{
+  "description": "Hinglish pronunciation evaluation set (spec §8). Text-level expectations for the speech-normalization pipeline (backend/perception/pronunciation.py + hinglish.py). Audio-level listening evaluation remains a manual hardware test — see docs/COGNITIVE.md.",
+  "cases": [
+    {
+      "input": "Sumeet, tumhara backend deployment successful ho gaya hai.",
+      "must_contain_devanagari": ["सुमीत", "बैकएंड", "डिप्लॉयमेंट", "सक्सेसफुल"]
+    },
+    {
+      "input": "Maine machine learning model ki accuracy verify kar li hai.",
+      "must_contain_devanagari": ["मशीन लर्निंग", "मॉडल", "अक्यूरेसी", "वेरिफाई"]
+    },
+    {
+      "input": "Tumhari meeting kal saade das baje hai.",
+      "must_contain_devanagari": ["मीटिंग", "कल", "सादे दस बजे"]
+    },
+    {
+      "input": "Is API ka authentication token expire ho gaya hai.",
+      "must_contain_devanagari": ["एपीआई", "ऑथेंटिकेशन", "टोकन"]
+    },
+    {
+      "input": "Mujhe lagta hai tumhe pehle database architecture optimize karna chahiye.",
+      "must_contain_devanagari": ["डेटाबेस", "आर्किटेक्चर", "ऑप्टिमाइज़"]
+    },
+    {
+      "input": "Mera naam Sumeet Sangwan hai aur main DONNA hoon.",
+      "must_contain_devanagari": ["सुमीत", "सांगवान", "डॉना"]
+    }
+  ]
+}

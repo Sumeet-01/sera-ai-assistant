@@ -1,5 +1,5 @@
 """
-S.E.R.A. OS — AsyncIO Event Bus
+Donna OS — AsyncIO Event Bus
 Internal pub/sub for decoupled communication between components.
 """
 

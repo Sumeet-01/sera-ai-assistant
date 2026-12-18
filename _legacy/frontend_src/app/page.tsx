@@ -1,6 +1,6 @@
 "use client";
 /**
- * S.E.R.A — Main Page
+ * Donna — Main Page
  * Orchestrates the 3D scene, holographic HUD, chat interface,
  * voice selector, health monitor, audio playback, and lip sync.
  */
@@ -24,10 +24,10 @@ const Scene = dynamic(() => import("@/components/Scene"), {
 // ── Session ID — computed lazily on the client ───────────────────────────────
 function getSessionId(): string {
   if (typeof window === "undefined") return "ssr_session";
-  const existing = sessionStorage.getItem("sera_session");
+  const existing = sessionStorage.getItem("donna_session");
   if (existing) return existing;
   const id = `s_${Math.random().toString(36).slice(2)}`;
-  sessionStorage.setItem("sera_session", id);
+  sessionStorage.setItem("donna_session", id);
   return id;
 }
 
@@ -137,7 +137,7 @@ export default function HomePage() {
         client.ping();
         cleanups.push(() => clearInterval(pingInterval));
       } catch (err) {
-        console.error("[S.E.R.A] Service init error:", err);
+        console.error("[Donna] Service init error:", err);
       }
     })();
 
@@ -287,7 +287,7 @@ export default function HomePage() {
             "w-12 h-12 rounded-full border-2 flex items-center justify-center",
             "text-lg transition-all duration-200",
             showChat
-              ? "border-sera-cyan bg-sera-cyan/20 text-sera-cyan animate-pulse-glow"
+              ? "border-donna-cyan bg-donna-cyan/20 text-donna-cyan animate-pulse-glow"
               : "border-white/20 bg-white/5 text-white/60 hover:border-white/40",
           ].join(" ")}
           style={showChat ? { borderColor: voiceAccentColour } : {}}
@@ -309,7 +309,7 @@ export default function HomePage() {
             "transition-all duration-150",
             recording
               ? "border-red-500 bg-red-500/20 text-red-400 animate-pulse-glow"
-              : "border-white/25 bg-white/5 text-white/50 hover:border-sera-cyan hover:text-sera-cyan",
+              : "border-white/25 bg-white/5 text-white/50 hover:border-donna-cyan hover:text-donna-cyan",
           ].join(" ")}
           title="Hold to speak"
         >
@@ -318,7 +318,7 @@ export default function HomePage() {
         </motion.button>
       </div>
 
-      {/* ── S.E.R.A wordmark ─────────────────────────────────────────── */}
+      {/* ── Donna wordmark ─────────────────────────────────────────── */}
       <div className="fixed top-4 left-1/2 -translate-x-1/2 z-30 text-center pointer-events-none">
         <div
           className="text-xs font-orbi font-black tracking-[0.4em] glow-text opacity-60"

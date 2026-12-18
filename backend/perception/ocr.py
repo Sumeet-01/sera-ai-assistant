@@ -1,5 +1,5 @@
 """
-S.E.R.A. OS — OCR Perception
+Donna OS — OCR Perception
 Text extraction from images.
 Phase 1: Uses Claude Vision. Full dedicated OCR in Phase 2.
 """

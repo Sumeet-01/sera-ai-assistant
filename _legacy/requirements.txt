@@ -1,5 +1,5 @@
 # ======================================================================
-# S.E.R.A — Python backend dependencies
+# Donna — Python backend dependencies
 # Install: pip install -r requirements.txt
 # Requires Python 3.11+   |   CUDA 12+ recommended for GPU acceleration
 # ======================================================================

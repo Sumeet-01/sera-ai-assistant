@@ -1,5 +1,5 @@
 """
-S.E.R.A — Search Engine
+Donna — Search Engine
 Privacy-first web intelligence via locally hosted SearXNG.
 Implements local Retrieval-Augmented Generation (RAG) for real-time data.
 """

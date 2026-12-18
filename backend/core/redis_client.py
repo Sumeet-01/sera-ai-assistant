@@ -1,5 +1,5 @@
 """
-S.E.R.A. OS — Redis Client
+Donna OS — Redis Client
 Working memory and session state via Redis with in-memory fallback.
 """
 

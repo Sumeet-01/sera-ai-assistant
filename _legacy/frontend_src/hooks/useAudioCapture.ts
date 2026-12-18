@@ -1,5 +1,5 @@
 /**
- * S.E.R.A — useAudioCapture hook
+ * Donna — useAudioCapture hook
  * Records microphone audio via MediaRecorder (WebM/Opus),
  * converts to base64 when recording stops.
  */

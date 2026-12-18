@@ -1,14 +1,14 @@
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
-export const TOKEN_STORAGE_KEY = "sera_api_token";
-export const MODE_STORAGE_KEY = "sera_execution_mode";
+export const TOKEN_STORAGE_KEY = "donna_api_token";
+export const MODE_STORAGE_KEY = "donna_execution_mode";
 
 /**
  * Optional shared API token. Resolution order:
  * 1. token saved on the Access (/login) page — localStorage
- * 2. NEXT_PUBLIC_SERA_API_TOKEN env (build-time)
+ * 2. NEXT_PUBLIC_DONNA_API_TOKEN env (build-time)
  * Empty in default local dev mode, where the backend runs with no
- * authentication on loopback (see SERA_API_TOKEN in backend config).
+ * authentication on loopback (see DONNA_API_TOKEN in backend config).
  */
 export function getApiToken(): string {
   try {
@@ -17,7 +17,7 @@ export function getApiToken(): string {
   } catch {
     /* localStorage unavailable (SSR/private mode) */
   }
-  return process.env.NEXT_PUBLIC_SERA_API_TOKEN || "";
+  return process.env.NEXT_PUBLIC_DONNA_API_TOKEN || "";
 }
 
 export function authHeaders(): Record<string, string> {
@@ -75,7 +75,7 @@ export interface AutomationTaskRow {
   created_at?: string;
 }
 
-export const seraApi = {
+export const donnaApi = {
   health: () => api("/health"),
 
   chat: (message: string, sessionId: string) =>

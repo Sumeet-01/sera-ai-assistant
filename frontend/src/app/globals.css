@@ -5,27 +5,27 @@
 @tailwind utilities;
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   S.E.R.A. OS — "Cinematic Minimal" Design System
+   Donna OS — "Cinematic Minimal" Design System
    Apple × Stripe × AI — Black/white, glass, precision, quiet power.
    ═══════════════════════════════════════════════════════════════════════════ */
 
 :root {
-  --sera-bg: #000000;
-  --sera-bg-light: #0a0a0a;
-  --sera-bg-elevated: #111111;
-  --sera-accent: #ffffff;
-  --sera-accent-dim: rgba(255, 255, 255, 0.7);
-  --sera-text: #fafafa;
-  --sera-text-secondary: #888888;
-  --sera-muted: #555555;
-  --sera-border: rgba(255, 255, 255, 0.08);
-  --sera-border-hover: rgba(255, 255, 255, 0.15);
-  --sera-card: rgba(255, 255, 255, 0.03);
-  --sera-glass: rgba(255, 255, 255, 0.05);
-  --sera-success: #34d399;
-  --sera-warning: #fbbf24;
-  --sera-error: #f87171;
-  --sera-info: #60a5fa;
+  --donna-bg: #000000;
+  --donna-bg-light: #0a0a0a;
+  --donna-bg-elevated: #111111;
+  --donna-accent: #ffffff;
+  --donna-accent-dim: rgba(255, 255, 255, 0.7);
+  --donna-text: #fafafa;
+  --donna-text-secondary: #888888;
+  --donna-muted: #555555;
+  --donna-border: rgba(255, 255, 255, 0.08);
+  --donna-border-hover: rgba(255, 255, 255, 0.15);
+  --donna-card: rgba(255, 255, 255, 0.03);
+  --donna-glass: rgba(255, 255, 255, 0.05);
+  --donna-success: #34d399;
+  --donna-warning: #fbbf24;
+  --donna-error: #f87171;
+  --donna-info: #60a5fa;
 }
 
 * {
@@ -39,8 +39,8 @@ html {
 }
 
 body {
-  background: var(--sera-bg);
-  color: var(--sera-text);
+  background: var(--donna-bg);
+  color: var(--donna-text);
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -67,75 +67,75 @@ body {
 /* ── Glass Card ─────────────────────────────────────────────────────────── */
 @layer components {
   .glass-card {
-    background: var(--sera-card);
+    background: var(--donna-card);
     backdrop-filter: blur(40px);
     -webkit-backdrop-filter: blur(40px);
-    border: 1px solid var(--sera-border);
+    border: 1px solid var(--donna-border);
     border-radius: 16px;
     transition: border-color 0.3s ease, box-shadow 0.3s ease;
   }
   .glass-card:hover {
-    border-color: var(--sera-border-hover);
+    border-color: var(--donna-border-hover);
   }
 
   /* ── Input ────────────────────────────────────────────────────────────── */
-  .sera-input {
+  .donna-input {
     @apply w-full rounded-xl px-4 py-3 text-sm;
-    background: var(--sera-bg-light);
-    color: var(--sera-text);
-    border: 1px solid var(--sera-border);
+    background: var(--donna-bg-light);
+    color: var(--donna-text);
+    border: 1px solid var(--donna-border);
     outline: none;
     transition: border-color 0.2s ease, box-shadow 0.2s ease;
   }
-  .sera-input:focus {
+  .donna-input:focus {
     border-color: rgba(255, 255, 255, 0.25);
     box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.05);
   }
-  .sera-input::placeholder {
-    color: var(--sera-muted);
+  .donna-input::placeholder {
+    color: var(--donna-muted);
   }
 
   /* ── Button ───────────────────────────────────────────────────────────── */
-  .sera-btn {
+  .donna-btn {
     @apply inline-flex items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-medium transition-all duration-200;
     cursor: pointer;
     letter-spacing: -0.01em;
   }
-  .sera-btn-primary {
-    @apply sera-btn;
-    background: var(--sera-accent);
+  .donna-btn-primary {
+    @apply donna-btn;
+    background: var(--donna-accent);
     color: #000000;
   }
-  .sera-btn-primary:hover {
+  .donna-btn-primary:hover {
     opacity: 0.9;
     box-shadow: 0 0 30px rgba(255, 255, 255, 0.1);
   }
-  .sera-btn-secondary {
-    @apply sera-btn;
+  .donna-btn-secondary {
+    @apply donna-btn;
     background: transparent;
-    color: var(--sera-text);
-    border: 1px solid var(--sera-border);
+    color: var(--donna-text);
+    border: 1px solid var(--donna-border);
   }
-  .sera-btn-secondary:hover {
-    border-color: var(--sera-border-hover);
-    background: var(--sera-glass);
+  .donna-btn-secondary:hover {
+    border-color: var(--donna-border-hover);
+    background: var(--donna-glass);
   }
-  .sera-btn-ghost {
-    @apply sera-btn;
+  .donna-btn-ghost {
+    @apply donna-btn;
     background: transparent;
-    color: var(--sera-text-secondary);
+    color: var(--donna-text-secondary);
   }
-  .sera-btn-ghost:hover {
-    color: var(--sera-text);
-    background: var(--sera-glass);
+  .donna-btn-ghost:hover {
+    color: var(--donna-text);
+    background: var(--donna-glass);
   }
 
   /* ── Badge ────────────────────────────────────────────────────────────── */
-  .sera-badge {
+  .donna-badge {
     @apply inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium;
-    background: var(--sera-glass);
-    border: 1px solid var(--sera-border);
-    color: var(--sera-text-secondary);
+    background: var(--donna-glass);
+    border: 1px solid var(--donna-border);
+    color: var(--donna-text-secondary);
   }
 }
 
@@ -151,48 +151,48 @@ body {
 }
 
 /* ── Markdown ───────────────────────────────────────────────────────────── */
-.sera-markdown h1, .sera-markdown h2, .sera-markdown h3 {
+.donna-markdown h1, .donna-markdown h2, .donna-markdown h3 {
   @apply font-semibold;
-  color: var(--sera-text);
+  color: var(--donna-text);
   margin-top: 1em;
   margin-bottom: 0.5em;
 }
-.sera-markdown p {
+.donna-markdown p {
   margin-bottom: 0.75em;
   line-height: 1.7;
-  color: var(--sera-accent-dim);
+  color: var(--donna-accent-dim);
 }
-.sera-markdown code {
+.donna-markdown code {
   @apply text-sm rounded px-1.5 py-0.5;
   font-family: 'JetBrains Mono', monospace;
-  background: var(--sera-bg-elevated);
-  color: var(--sera-text);
+  background: var(--donna-bg-elevated);
+  color: var(--donna-text);
 }
-.sera-markdown pre {
+.donna-markdown pre {
   @apply rounded-xl p-4 overflow-x-auto my-3;
-  background: var(--sera-bg-elevated);
-  border: 1px solid var(--sera-border);
+  background: var(--donna-bg-elevated);
+  border: 1px solid var(--donna-border);
 }
-.sera-markdown pre code {
+.donna-markdown pre code {
   @apply bg-transparent p-0;
 }
-.sera-markdown ul, .sera-markdown ol {
+.donna-markdown ul, .donna-markdown ol {
   @apply pl-6 mb-3;
-  color: var(--sera-accent-dim);
+  color: var(--donna-accent-dim);
 }
-.sera-markdown li {
+.donna-markdown li {
   @apply mb-1;
 }
-.sera-markdown a {
-  color: var(--sera-text);
+.donna-markdown a {
+  color: var(--donna-text);
   text-decoration: underline;
   text-underline-offset: 3px;
-  text-decoration-color: var(--sera-muted);
+  text-decoration-color: var(--donna-muted);
 }
-.sera-markdown blockquote {
+.donna-markdown blockquote {
   @apply border-l-2 pl-4 my-3 italic;
-  border-color: var(--sera-border-hover);
-  color: var(--sera-text-secondary);
+  border-color: var(--donna-border-hover);
+  color: var(--donna-text-secondary);
 }
 
 /* ── Grain Texture (cinematic) ──────────────────────────────────────────── */

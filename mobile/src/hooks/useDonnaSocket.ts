@@ -6,7 +6,7 @@ export interface Message {
   content: string;
 }
 
-export function useSeraSocket(url: string, sessionId: string) {
+export function useDonnaSocket(url: string, sessionId: string) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [isConnected, setIsConnected] = useState(false);
   const [isTyping, setIsTyping] = useState(false);

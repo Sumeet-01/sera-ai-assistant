@@ -1,5 +1,5 @@
 """
-S.E.R.A. OS — Code Execution Tools
+Donna OS — Code Execution Tools
 Sandboxed code execution with Docker isolation.
 Phase 1: Stub. Full implementation in Phase 3.
 """

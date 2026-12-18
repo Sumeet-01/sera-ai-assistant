@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
-import { useBehaviorStore } from '@/store/behaviorStore';
+import { useBehaviorStore, ownerAllowed } from '@/store/behaviorStore';
 import { useAvatarStore, type MouthCue } from '@/store/avatarStore';
 
 interface SyncPayload {
@@ -14,10 +14,10 @@ interface SyncPayload {
 
 /**
  * Sequential chunk playback for progressive (streaming) TTS.
- * Each `play-sera-voice` event is queued; chunks play back-to-back in order,
+ * Each `play-donna-voice` event is queued; chunks play back-to-back in order,
  * each driving its own viseme timeline. Interrupt clears the queue.
  */
-export default function SeraVoicePlayer() {
+export default function DonnaVoicePlayer() {
   const { setState, setIsSpeaking, clearInterrupt } = useBehaviorStore();
   const { setUtterance, clearUtterance } = useAvatarStore();
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -41,7 +41,11 @@ export default function SeraVoicePlayer() {
       const next = queueRef.current.shift();
       if (!next?.audio) {
         setIsSpeaking(false);
-        setState('IDLE');
+        // Don't flash IDLE on a locked screen — the owner-lock loop owns
+        // the resting state (LOCKED/UNRECOGNIZED) while unauthorized.
+        const st = useBehaviorStore.getState();
+        if (ownerAllowed(st.ownerStatus)) setState('IDLE');
+        else setState(st.ownerStatus === 'unrecognized' ? 'UNRECOGNIZED' : 'LOCKED');
         clearUtterance();
         return;
       }
@@ -95,7 +99,7 @@ export default function SeraVoicePlayer() {
       void playNext();
     };
 
-    window.addEventListener('play-sera-voice', playVoice);
+    window.addEventListener('play-donna-voice', playVoice);
     const unsubscribe = useBehaviorStore.subscribe((state) => {
       if (state.interruptRequested) {
         clearInterrupt(); // clear FIRST so re-entrant notifications terminate
@@ -104,7 +108,7 @@ export default function SeraVoicePlayer() {
     });
 
     return () => {
-      window.removeEventListener('play-sera-voice', playVoice);
+      window.removeEventListener('play-donna-voice', playVoice);
       unsubscribe();
       stopAll();
     };

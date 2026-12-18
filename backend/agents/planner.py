@@ -1,5 +1,5 @@
 """
-S.E.R.A. OS — Planner Node
+Donna OS — Planner Node
 Decomposes complex tasks into executable steps.
 Primary: local Ollama reasoning model. Cloud (Opus) optional.
 """
@@ -29,8 +29,11 @@ async def create_plan(task_description: str, context: list[dict]) -> dict:
     )
 
     system = (
-        "You are SERA's strategic planner. Given a user request and retrieved context, "
+        "You are DONNA's strategic planner. Given a user request and retrieved context, "
         "decompose it into a numbered list of concrete, executable sub-tasks. "
+        "Plan only with capabilities/tools that actually exist, respect "
+        "approval and permission boundaries, and never invent a capability "
+        "or claim an action already happened. "
         "Each sub-task must specify: (1) what tool/capability to use, (2) the exact input, "
         "(3) success criteria.\n"
         "Output ONLY valid JSON: "

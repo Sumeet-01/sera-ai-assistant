@@ -1,5 +1,5 @@
 /**
- * S.E.R.A — Backend API client
+ * Donna — Backend API client
  */
 
 const BASE = process.env.NEXT_PUBLIC_BACKEND_URL || "http://localhost:8000";

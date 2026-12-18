@@ -1,5 +1,5 @@
 """
-S.E.R.A — Health & Emotion Monitor
+Donna — Health & Emotion Monitor
 Continuous biometric intelligence via camera.
 
 Core (always-on, OpenCV only):

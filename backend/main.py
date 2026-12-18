@@ -1,5 +1,5 @@
 """
-S.E.R.A. OS — FastAPI Backend (Local-First)
+Donna OS — FastAPI Backend (Local-First)
 Primary runtime: Ollama (local) | PostgreSQL | Qdrant | Redis
 Cloud enhancement: Anthropic (optional)
 """
@@ -12,7 +12,7 @@ import secrets
 import uuid
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
@@ -31,6 +31,11 @@ logger = _loguru_logger
 async def lifespan(app: FastAPI):
     """Application lifecycle management."""
     settings.print_service_status()
+    if not settings.donna_api_token:
+        logger.warning(
+            "DONNA_API_TOKEN is not set — dev mode (loopback trust). "
+            "Biometric endpoints are loopback-only in this mode; set "
+            "DONNA_API_TOKEN before binding beyond 127.0.0.1.")
 
     # Initialize Redis
     from backend.core.redis_client import get_redis
@@ -67,14 +72,14 @@ async def lifespan(app: FastAPI):
     }
     safety_manager.set_mode(mode_map.get(settings.execution_mode, ExecutionMode.SUPERVISED))
 
-    logger.success("S.E.R.A. OS v{} online ✨ (local-first)", settings.app_version)
+    logger.success("Donna OS v{} online ✨ (local-first)", settings.app_version)
     yield
 
     # Cleanup
     from backend.core.postgres import close_pg_pool
     await close_pg_pool()
     await ollama.close()
-    logger.info("S.E.R.A. OS shutdown complete")
+    logger.info("Donna OS shutdown complete")
 
 
 # ── App ──────────────────────────────────────────────────────────────────────
@@ -111,6 +116,10 @@ async def rate_limit_middleware(request: Request, call_next):
         elif request.url.path.startswith("/api/v1/chat"):
             limit_str = settings.rate_limit_chat
             bucket = "chat"
+        elif request.url.path.startswith(("/api/v1/voiceprint", "/api/v1/identities", "/api/v1/owner-face")):
+            # Biometric verify/enroll: tighter bucket blunts match probing.
+            limit_str = settings.rate_limit_biometric
+            bucket = "biometric"
         else:
             limit_str = settings.rate_limit_default
             bucket = "default"
@@ -130,6 +139,9 @@ from backend.api.routes.chat import router as chat_router
 from backend.api.routes.memory import router as memory_router
 from backend.api.routes.perception import router as perception_router
 from backend.api.routes.automation import router as automation_router
+from backend.api.routes.owner_face import router as owner_face_router
+from backend.api.routes.voiceprint import router as voiceprint_router
+from backend.api.routes.identities import router as identities_router
 
 app.include_router(health_router, tags=["Health"])
 app.include_router(auth_router, prefix="/api/v1/auth", tags=["Auth"])
@@ -137,6 +149,12 @@ app.include_router(chat_router, prefix="/api/v1", tags=["Chat"])
 app.include_router(memory_router, prefix="/api/v1/memory", tags=["Memory"])
 app.include_router(perception_router, prefix="/api/v1/perception", tags=["Perception"])
 app.include_router(automation_router, prefix="/api/v1/automation", tags=["Automation"])
+from backend.api.middleware import require_local_or_token
+
+_biometric_guard = [Depends(require_local_or_token)]
+app.include_router(owner_face_router, prefix="/api/v1/owner-face", tags=["OwnerFace"], dependencies=_biometric_guard)
+app.include_router(voiceprint_router, prefix="/api/v1/voiceprint", tags=["Voiceprint"], dependencies=_biometric_guard)
+app.include_router(identities_router, prefix="/api/v1/identities", tags=["Identities"], dependencies=_biometric_guard)
 
 
 # ── WebSocket ────────────────────────────────────────────────────────────────
@@ -161,25 +179,82 @@ ws_manager = ConnectionManager()
 @app.websocket("/ws/{user_id}")
 async def websocket_endpoint(ws: WebSocket, user_id: str,
                              token: str | None = Query(default=None)):
-    # Optional shared-token auth (SERA_API_TOKEN). Browsers can't set
+    # Optional shared-token auth (DONNA_API_TOKEN). Browsers can't set
     # headers on WebSocket handshakes, so the client passes ?token=.
-    if settings.sera_api_token:
+    if settings.donna_api_token:
         auth_header = ws.headers.get("authorization", "")
         header_token = auth_header[7:] if auth_header.lower().startswith("bearer ") else ""
         provided = token or header_token
-        if not provided or not secrets.compare_digest(provided, settings.sera_api_token):
+        if not provided or not secrets.compare_digest(provided, settings.donna_api_token):
             await ws.close(code=4401)
             return
+    # Multi-user memory isolation (defense in depth): a WS identity other
+    # than the fixed dev identity must be an active enrolled identity, so
+    # a client cannot open arbitrary memory namespaces. Face/voice remain
+    # the interactive layer; DONNA_API_TOKEN remains the real credential.
+    try:
+        from backend.identity.store import validate_ws_user
+        if not validate_ws_user(user_id):
+            await ws.close(code=4403)
+            return
+    except Exception as e:
+        logger.debug("WS identity validation skipped: {}", e)
+    # Effective permissions for this identity (face/voice recognition by
+    # the client never widens these; the registry is authoritative).
+    try:
+        from backend.identity.store import DEV_USER_ID as _DEV_ID, ws_permissions
+        _perms = ws_permissions(user_id)
+    except Exception:
+        _DEV = "00000000-0000-0000-0000-000000000001"
+        _perms = {"chat": True, "tools": user_id == _DEV, "approve": user_id == _DEV}
+    logger.debug("WS perms for {}: {}", user_id[:8], _perms)
     await ws_manager.connect(user_id, ws)
+
+    # Proactive surfacing (§42/§43): only real, dated prospective
+    # memories for THIS verified user, cooldown-gated server-side.
+    try:
+        from backend.memory.extraction import get_due_prospective
+        for item in await get_due_prospective(user_id):
+            await ws.send_json({
+                "event": "proactive_suggestion",
+                "data": {"id": item["id"], "content": item["content"],
+                         "due": item["expiration_date"]},
+            })
+    except Exception as _e:
+        logger.debug("Proactive check skipped: {}", _e)
     try:
         while True:
             data = await ws.receive_json()
+
+            if data.get("type") == "interrupt":
+                # Barge-in notice: record what was actually played so
+                # follow-up turns don't assume unplayed text was heard
+                # (spec §10). Audible stopping is client-side (instant);
+                # the server generation is discarded via response_id.
+                try:
+                    from backend.memory.working import get_session_context, set_session_context
+                    _sid = data.get("session_id") or ""
+                    if _sid:
+                        _ctx = await get_session_context(user_id, _sid) or {}
+                        _ctx["interrupted_response"] = str(data.get("played_text", ""))[:300]
+                        _ctx["interrupted_at"] = __import__("time").time()
+                        await set_session_context(user_id, _sid, _ctx)
+                except Exception as _e:
+                    logger.debug("Interrupt context skipped: {}", _e)
+                continue
 
             if data.get("type") == "chat":
                 text = data.get("text", "").strip()
                 session_id = data.get("session_id", str(uuid.uuid4()))
                 persona = data.get("persona", "donna")
                 language = data.get("language", "hinglish")
+                # Stale-response rejection (§10/§11): client-generated
+                # per-turn id echoed on every event of this turn; after
+                # barge-in the client clears its active id and late
+                # tokens from the cancelled turn are dropped.
+                response_id = data.get("response_id") or str(uuid.uuid4())
+                _turn_t0 = __import__("time").perf_counter()
+                _first_token_done = False
 
                 if not text:
                     continue
@@ -190,9 +265,9 @@ async def websocket_endpoint(ws: WebSocket, user_id: str,
 
                 # Try streaming first
                 try:
-                    from backend.agents.sera_agent import (
-                        SeraState, _classify_needs_tools, classify_intent,
-                        execute_with_ollama, persist_conversation,
+                    from backend.agents.donna_agent import (
+                        DonnaState, _classify_needs_tools, _deterministic_reply,
+                        classify_intent, execute_with_ollama, persist_conversation,
                         retrieve_context, run_agent, stream_response,
                     )
                     from backend.core.ollama_client import get_ollama
@@ -201,18 +276,32 @@ async def websocket_endpoint(ws: WebSocket, user_id: str,
 
                     ollama = get_ollama()
                     if await ollama.is_healthy():
-                        state = SeraState(user_id=user_id, session_id=session_id,
+                        state = DonnaState(user_id=user_id, session_id=session_id,
                                           message=sanitize_input(text),
                                           persona=persona, language=language)
-                        # Run concurrently: first token arrives after the
-                        # slower of the two, not their sum.
-                        state.intent, state.retrieved_context = await asyncio.gather(
-                            classify_intent(state), retrieve_context(state),
-                        )
+                        try:
+                            from backend.emotion.context import analyze_emotional_context
+                            state.emotional_context = analyze_emotional_context(state.message, session_id)
+                        except Exception:
+                            state.emotional_context = None
 
+                        # Deterministic replies FIRST (latency): greetings/
+                        # returns/privacy guard skip classify+retrieve.
+                        _deterministic = _deterministic_reply(state)
+                        if _deterministic is None:
+                            # Run concurrently: first token arrives after the
+                            # slower of the two, not their sum.
+                            state.intent, state.retrieved_context = await asyncio.gather(
+                                classify_intent(state), retrieve_context(state),
+                            )
+                        if _deterministic is not None:
+                            state.metadata["model"] = settings.model_fast
+                            full_response = _deterministic
+                            state.final_response = full_response
+                            await persist_conversation(state)
                         # Tool-capable path: run the agent loop (non-streaming),
                         # surface EXECUTING state, persist, and return.
-                        if state.intent != "chat" or await _classify_needs_tools(state.message):
+                        elif _perms["tools"] and (state.intent != "chat" or await _classify_needs_tools(state.message)):
                             await ws.send_json({"event": "executing", "data": "Using tools..."})
                             full_response = await execute_with_ollama(state)
                             state.final_response = full_response
@@ -233,21 +322,34 @@ async def websocket_endpoint(ws: WebSocket, user_id: str,
                                     _chunk = remove_profanity(devanagari_to_roman(_pending[:_cut + 1]))
                                     _pending = _pending[_cut + 1:]
                                     full_response += _chunk
-                                    await ws.send_json({"event": "token", "data": _chunk})
+                                    if not _first_token_done:
+                                        _first_token_done = True
+                                        try:
+                                            from backend.core.perf import get_perf as _gp
+                                            _gp().record("ws_first_token_ms", (__import__("time").perf_counter() - _turn_t0) * 1000)
+                                        except Exception:
+                                            pass
+                                    await ws.send_json({"event": "token", "data": _chunk, "response_id": response_id})
                             if _pending:
                                 _chunk = remove_profanity(devanagari_to_roman(_pending))
                                 full_response += _chunk
-                                await ws.send_json({"event": "token", "data": _chunk})
+                                await ws.send_json({"event": "token", "data": _chunk, "response_id": response_id})
                             state.final_response = full_response
                             await persist_conversation(state)
 
                         _resp_metadata = {
                             "intent": state.intent,
-                            "provider": "gemini" if settings.gemini_api_key else "ollama",
+                            "provider": state.metadata.get(
+                                "provider",
+                                "gemini" if settings.gemini_api_key else "ollama"),
                             "model": state.metadata.get("model", settings.model_reasoning),
                             "tools_used": [t.get("tool", "") for t in state.tool_results],
                             "persona": state.persona,
                             "language": state.language,
+                            "personality_version": state.metadata.get("personality_version"),
+                            "identity_role": state.identity.role,
+                            "address_form": state.identity.address_form,
+                            "language_mode": state.language_mode,
                         }
                         if state.pending_approval:
                             _resp_metadata["approval_required"] = state.pending_approval
@@ -260,7 +362,15 @@ async def websocket_endpoint(ws: WebSocket, user_id: str,
                             "event": "response_done",
                             "data": full_response,
                             "metadata": _resp_metadata,
+                            "response_id": response_id,
                         })
+                        try:
+                            from backend.core.perf import get_perf as _gp2
+                            _gp2().record("ws_turn_ms", (__import__("time").perf_counter() - _turn_t0) * 1000)
+                            from backend.agents.donna_agent import _schedule_background_learning as _sbl
+                            _sbl(state)
+                        except Exception:
+                            pass
 
                         # ── Phase 5C: Emotion + Phase 5D: Gesture hint ──────────────
                         try:
@@ -296,7 +406,14 @@ async def websocket_endpoint(ws: WebSocket, user_id: str,
                     logger.debug("Stream fallback: {}", e)
 
                 # Non-streaming fallback
-                from backend.agents.sera_agent import run_agent
+                if not _perms["tools"]:
+                    await ws.send_json({
+                        "event": "response_done",
+                        "data": "Is identity ko tools ki permission nahi hai — sirf baat-cheet allowed hai.",
+                        "metadata": {"intent": "chat"},
+                    })
+                    continue
+                from backend.agents.donna_agent import run_agent
                 result = await run_agent(
                     user_id=user_id,
                     session_id=session_id,
@@ -346,6 +463,9 @@ async def websocket_endpoint(ws: WebSocket, user_id: str,
                 # the stored tool call, then summarize the outcome.
                 from backend.core.safety import safety_manager
                 request_id = data.get("request_id", "")
+                if not _perms.get("approve"):
+                    await ws.send_json({"event": "approval_failed", "data": request_id})
+                    continue
                 approval = safety_manager.consume_approval(request_id, "approved")
                 if approval is None:
                     await ws.send_json({"event": "approval_failed", "data": request_id})
@@ -364,10 +484,10 @@ async def websocket_endpoint(ws: WebSocket, user_id: str,
                     approval_granted=True, context=ctx,
                 )
 
-                from backend.agents.sera_agent import (
-                    SeraState, persist_conversation, summarize_approved_tool,
+                from backend.agents.donna_agent import (
+                    DonnaState, persist_conversation, summarize_approved_tool,
                 )
-                resume_state = SeraState(
+                resume_state = DonnaState(
                     user_id=user_id,
                     session_id=ctx.get("session_id") or str(uuid.uuid4()),
                     message=ctx.get("message") or f"Approved action: {tool_name}",
@@ -396,11 +516,17 @@ async def websocket_endpoint(ws: WebSocket, user_id: str,
                     "data": summary,
                     "metadata": {
                         "intent": resume_state.intent,
-                        "provider": "gemini" if settings.gemini_api_key else "ollama",
+                        "provider": resume_state.metadata.get(
+                            "provider",
+                            "gemini" if settings.gemini_api_key else "ollama"),
                         "model": resume_state.metadata.get("model", settings.model_reasoning),
                         "tools_used": [tool_name],
                         "persona": resume_state.persona,
                         "language": resume_state.language,
+                        "personality_version": resume_state.metadata.get("personality_version"),
+                        "identity_role": resume_state.identity.role,
+                        "address_form": resume_state.identity.address_form,
+                        "language_mode": resume_state.language_mode,
                         "approved": True,
                     },
                 })
@@ -409,6 +535,9 @@ async def websocket_endpoint(ws: WebSocket, user_id: str,
                 # Consume (discard) the pending action — it will not run.
                 from backend.core.safety import safety_manager
                 request_id = data.get("request_id", "")
+                if not _perms.get("approve"):
+                    await ws.send_json({"event": "approval_failed", "data": request_id})
+                    continue
                 consumed = safety_manager.consume_approval(request_id, "denied")
                 await ws.send_json({
                     "event": "denied" if consumed else "approval_failed",
@@ -416,6 +545,8 @@ async def websocket_endpoint(ws: WebSocket, user_id: str,
                 })
 
             elif data.get("type") == "set_mode":
+                if not _perms.get("approve"):
+                    continue  # only approvers may change the global safety mode
                 from backend.core.safety import safety_manager, ExecutionMode
                 mode = data.get("mode", "supervised")
                 mode_map = {

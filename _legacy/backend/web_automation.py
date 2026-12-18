@@ -1,5 +1,5 @@
 """
-S.E.R.A — Web Automation
+Donna — Web Automation
 Autonomous browser control via browser-use + Playwright.
 
 Capabilities:

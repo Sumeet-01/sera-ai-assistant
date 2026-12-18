@@ -1,5 +1,5 @@
 """
-S.E.R.A — Audio Engine
+Donna — Audio Engine
 Dual pipeline:
   STT — faster-whisper (tiny, CPU) for real-time transcription
   TTS — Kokoro-82M (primary) with pyttsx3 Windows fallback

@@ -7,7 +7,7 @@ const orbitron = Orbitron({ subsets: ["latin"], variable: "--font-orbitron" });
 const jetbrains = JetBrains_Mono({ subsets: ["latin"], variable: "--font-jetbrains" });
 
 export const metadata: Metadata = {
-  title: "S.E.R.A - Synthetic Executive & Responsive Assistant",
+  title: "Donna - Synthetic Executive & Responsive Assistant",
   description: "Your sovereign, zero-cost AI confidante",
   icons: { icon: "/favicon.ico" },
 };

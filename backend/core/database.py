@@ -1,5 +1,5 @@
 """
-S.E.R.A. OS — Supabase Database Client
+Donna OS — Supabase Database Client
 Async Supabase client initialization with graceful fallback.
 """
 

@@ -1,5 +1,5 @@
 """
-S.E.R.A. OS — Vision Perception
+Donna OS — Vision Perception
 Image/screenshot analysis via Claude Vision.
 Phase 1: Basic implementation. Full in Phase 2.
 """
@@ -82,7 +82,7 @@ async def read_screen(question: str = "What is visible on the screen?", complexi
     if not desktop.is_available:
         return "Screen reading requires desktop automation to be enabled."
         
-    path = "/tmp/sera_vision_tmp.png"
+    path = "/tmp/donna_vision_tmp.png"
     await desktop.screenshot(path)
     
     try:

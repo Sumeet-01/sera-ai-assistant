@@ -1,5 +1,5 @@
 """
-S.E.R.A. OS — Memory Tools
+Donna OS — Memory Tools
 Tool definitions for reading and writing agent memory.
 """
 
@@ -9,7 +9,7 @@ from loguru import logger
 
 
 async def read_memory(user_id: str, query: str, memory_type: str = "semantic") -> list[dict]:
-    """Read from SERA's memory stores."""
+    """Read from DONNA's memory stores."""
     try:
         if memory_type == "semantic":
             from backend.memory.semantic import search_semantic_memory
@@ -25,7 +25,7 @@ async def read_memory(user_id: str, query: str, memory_type: str = "semantic") -
 
 
 async def write_memory(user_id: str, content: str, category: str) -> str:
-    """Write a fact to SERA's semantic memory."""
+    """Write a fact to DONNA's semantic memory."""
     try:
         from backend.core.database import get_database
         db = get_database()

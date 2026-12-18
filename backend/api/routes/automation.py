@@ -1,5 +1,5 @@
 """
-S.E.R.A. OS — Automation Routes
+Donna OS — Automation Routes
 Task CRUD backed by local PostgreSQL (``tasks`` table).
 
 Note: approving a task only records the approval and flips its status
@@ -74,7 +74,7 @@ async def create_task(
     db = await get_db()
     try:
         user_uuid = parse_uuid(user["id"])
-        await ensure_profile(db, user_uuid, user.get("email", "dev@sera.local"))
+        await ensure_profile(db, user_uuid, user.get("email", "dev@donna.local"))
         row = await db.fetchrow(
             "INSERT INTO tasks (user_id, title, status, plan, requires_approval) "
             "VALUES ($1, $2, 'pending', $3::jsonb, $4) RETURNING *",

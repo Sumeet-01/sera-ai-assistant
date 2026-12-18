@@ -1,5 +1,5 @@
 # ═══════════════════════════════════════════════════════════════════════════════
-# S.E.R.A. OS — Docker Compose (Local-First Infrastructure)
+# Donna OS — Docker Compose (Local-First Infrastructure)
 # All AI runs locally. Zero recurring cloud costs.
 #
 # Usage: docker compose up -d
@@ -10,7 +10,7 @@ services:
   # ── PostgreSQL — Primary structured storage ─────────────────────────────────
   postgres:
     image: postgres:16-alpine
-    container_name: sera-postgres
+    container_name: donna-postgres
     environment:
       POSTGRES_DB: sera
       POSTGRES_USER: sera
@@ -19,7 +19,9 @@ services:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
-      - ./infrastructure/supabase/migrations/001_local.sql:/docker-entrypoint-initdb.d/001_initial.sql
+      # Canonical migrations live in ./migrations (001_core.sql, 002_memory_layers.sql);
+      # Postgres runs them in order on first initialization of a fresh volume only.
+      - ./migrations:/docker-entrypoint-initdb.d:ro
     restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U sera -d sera"]
@@ -30,7 +32,7 @@ services:
   # ── Redis — Working memory & session state ──────────────────────────────────
   redis:
     image: redis:7.4-alpine
-    container_name: sera-redis
+    container_name: donna-redis
     ports:
       - "6379:6379"
     volumes:
@@ -50,7 +52,7 @@ services:
   # ── Qdrant — Vector database for semantic memory ───────────────────────────
   qdrant:
     image: qdrant/qdrant:latest
-    container_name: sera-qdrant
+    container_name: donna-qdrant
     ports:
       - "6333:6333"
       - "6334:6334"

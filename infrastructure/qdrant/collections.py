@@ -1,5 +1,5 @@
 """
-S.E.R.A. OS — Qdrant Collection Setup
+Donna OS — Qdrant Collection Setup
 Run this script to initialize Qdrant collections.
 Usage: python -m infrastructure.qdrant.collections
 """
@@ -27,6 +27,9 @@ def setup_collections():
     # 768-dim to match the runtime embedding model
     # (nomic-embed-text, backend/core/config.py embedding_dimensions).
     # Running this script first must not create incompatible collections.
+    # NOTE: collection names intentionally stay sera_* — those are the
+    # storage identifiers the running backend uses (backend/memory/
+    # semantic.py); renaming them would orphan existing vectors.
     collections = {
         "sera_semantic": {
             "size": 768,
