@@ -171,6 +171,7 @@ def test_cloud_tts_never_loads_local(monkeypatch):
 
     monkeypatch.setattr(v, "generate_edge_speech", raising_edge)
     monkeypatch.setattr(v.settings, "tts_engine", "cloud", raising=False)
+    monkeypatch.setattr(v.settings, "donna_production_mode", True, raising=False)
     monkeypatch.setattr(v, "elevenlabs_configured", lambda: False)  # isolate: exercise Edge-only cloud path
     monkeypatch.setattr(v, "get_tts_model",
                         lambda: (_ for _ in ()).throw(AssertionError("Kokoro must not load")))
@@ -210,6 +211,7 @@ def test_elevenlabs_engine_uses_elevenlabs_only(monkeypatch):
         return fake
 
     monkeypatch.setattr(v.settings, "tts_engine", "elevenlabs", raising=False)
+    monkeypatch.setattr(v.settings, "donna_production_mode", True, raising=False)
     monkeypatch.setattr(v, "generate_elevenlabs_speech", fake_eleven)
     monkeypatch.setattr(v, "get_tts_model",
                         lambda: (_ for _ in ()).throw(AssertionError("Kokoro must not load")))
@@ -231,6 +233,7 @@ def test_cloud_engine_prefers_elevenlabs_then_edge(monkeypatch):
         raise AssertionError("Edge must not run when ElevenLabs succeeds")
 
     monkeypatch.setattr(v.settings, "tts_engine", "cloud", raising=False)
+    monkeypatch.setattr(v.settings, "donna_production_mode", True, raising=False)
     monkeypatch.setattr(v.settings, "elevenlabs_api_key", "test", raising=False)
     monkeypatch.setattr(v, "elevenlabs_configured", lambda: True)
     monkeypatch.setattr(v, "generate_elevenlabs_speech", fake_eleven)
@@ -253,6 +256,7 @@ def test_cloud_engine_falls_to_edge_when_elevenlabs_down(monkeypatch):
         return fake
 
     monkeypatch.setattr(v.settings, "tts_engine", "cloud", raising=False)
+    monkeypatch.setattr(v.settings, "donna_production_mode", True, raising=False)
     monkeypatch.setattr(v, "elevenlabs_configured", lambda: True)
     monkeypatch.setattr(v, "generate_elevenlabs_speech", eleven_down)
     monkeypatch.setattr(v, "generate_edge_speech", fake_edge)

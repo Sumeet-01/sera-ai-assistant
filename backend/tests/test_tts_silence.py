@@ -81,6 +81,7 @@ def test_cloud_mode_falls_back_to_lekha_when_cloud_down(monkeypatch):
         raise RuntimeError("edge down (stubbed)")
 
     monkeypatch.setattr(v.settings, "tts_engine", "cloud", raising=False)
+    monkeypatch.setattr(v.settings, "donna_production_mode", True, raising=False)
     monkeypatch.setattr(v, "elevenlabs_configured", lambda: False)
     monkeypatch.setattr(v, "generate_edge_speech", edge_down)
     monkeypatch.setattr(v, "_macos_say_fallback", lambda text, lang="hi": tone)
@@ -90,6 +91,30 @@ def test_cloud_mode_falls_back_to_lekha_when_cloud_down(monkeypatch):
     v._phrase_cache.clear()
     out = asyncio.run(v.generate_speech("कोड ठीक है", voice="hf_beta", lang="hi"))
     assert out == tone  # Lekha last-resort, not silence
+
+
+def test_testing_mode_never_calls_elevenlabs_or_edge(monkeypatch):
+    """Owner token rule: DONNA_PRODUCTION_MODE=false (default) must
+    burn ZERO ElevenLabs tokens — local chain only, even when a key
+    is configured and tts_engine=cloud."""
+    import asyncio
+    from backend.perception import voice as v
+
+    tone = _tone_wav()
+
+    async def forbidden(*a, **k):
+        raise AssertionError("cloud TTS must not be called in testing mode")
+
+    monkeypatch.setattr(v.settings, "tts_engine", "cloud", raising=False)
+    monkeypatch.setattr(v.settings, "donna_production_mode", False, raising=False)
+    monkeypatch.setattr(v, "elevenlabs_configured", lambda: True)
+    monkeypatch.setattr(v, "generate_elevenlabs_speech", forbidden)
+    monkeypatch.setattr(v, "generate_edge_speech", forbidden)
+    monkeypatch.setattr(v, "_macos_say_fallback", lambda text, lang="hi": tone)
+    monkeypatch.setattr(v.platform, "system", lambda: "Darwin")
+    v._phrase_cache.clear()
+    out = asyncio.run(v.generate_speech("कोड ठीक है", voice="hf_beta", lang="hi"))
+    assert out == tone  # local Lekha chain served it
 
 
 def test_tts_route_returns_502_instead_of_silent_audio(monkeypatch):

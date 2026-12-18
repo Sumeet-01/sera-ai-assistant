@@ -364,8 +364,10 @@ def test_voice_stack_and_avatar_preserved():
     assert VOICE_HI == "hi-IN-SwaraNeural" and VOICE_EN == "en-IN-NeerjaNeural"
 
     from backend.core.config import settings
-    # Premade licensed voice (Sarah), not a cloned actress/dubbing artist.
-    assert settings.elevenlabs_voice_id == "EXAVITQu4vr4xnSDxMaL"
+    # Owner's chosen production voice (only used in production mode).
+    assert settings.elevenlabs_voice_id == "EaBs7G1VibMrNAuz2Na7"
+    # Testing default: production off -> ElevenLabs must not be called.
+    assert settings.donna_production_mode is False
 
     root = pathlib_root()
     oval = (root / "frontend/src/components/oval/DonnaOval.tsx").read_text()

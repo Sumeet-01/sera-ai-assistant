@@ -51,7 +51,9 @@ class Settings(BaseSettings):
     # Key is written to .env by `elevenlabs onboard init` (also in macOS
     # Keychain). Server-side only — never exposed to the browser.
     elevenlabs_api_key: str = ""
-    elevenlabs_voice_id: str = "EXAVITQu4vr4xnSDxMaL"  # Sarah (premade, plan-available)
+    # Owner's chosen production voice (set 2026-12-18). Only used when
+    # donna_production_mode is on (see below) — testing must not burn tokens.
+    elevenlabs_voice_id: str = "EaBs7G1VibMrNAuz2Na7"
     # Measured (scripts/eval_pronunciation.py round-trip): multilingual_v2
     # handles Hinglish code-switching far better than v4_turbo for Hindi
     # (18/22 English words preserved vs 13/22). Env can override.
@@ -129,6 +131,12 @@ class Settings(BaseSettings):
     donna_memory_enabled: bool = True
     donna_behavioral_learning_enabled: bool = True
     donna_proactive_enabled: bool = True
+    # Production voice switch (owner instruction 2026-12-18):
+    # False (default/testing) = ElevenLabs is NEVER called (zero token
+    # burn); speech uses the local chain (macOS Lekha → Kokoro → say).
+    # True = production: ElevenLabs with elevenlabs_voice_id, then the
+    # configured cloud/local fallbacks. Flip in .env + restart backend.
+    donna_production_mode: bool = False
 
     # ── Rate Limiting ────────────────────────────────────────────────────────
     rate_limit_chat: str = "60/minute"

@@ -436,8 +436,11 @@ async def generate_speech(
     Generate WAV speech bytes from text. Never raises.
 
     Engine priority:
-      TTS_ENGINE=cloud (DEFAULT): Edge Neural online voices ONLY — no
-      local model is ever loaded; on failure returns silence-safe wav.
+      DONNA_PRODUCTION_MODE=false (DEFAULT/testing): ElevenLabs and Edge
+      are NEVER called (zero ElevenLabs tokens) — local chain only:
+      macOS Lekha (hi) → Kokoro → macOS say → silence.
+      Production on + TTS_ENGINE=cloud: ElevenLabs (owner voice) →
+      Edge Neural → Lekha last-resort; on total failure silence-safe wav.
       "auto"/"edge": Edge first (hi-IN-SwaraNeural for Donna) with local
       fallbacks (macOS Lekha → Kokoro → macOS say → silence).
       "local": fully offline. Identical phrases are cached in-memory.
@@ -469,7 +472,15 @@ async def _generate_speech_uncached(
     # we block Edge for 60s and fall through to local voices, so a
     # reply stays mostly in one voice instead of flip-flopping.
     engine = (getattr(settings, "tts_engine", "cloud") or "cloud").lower()
-    if engine == "elevenlabs":
+    # Production switch (owner instruction): testing mode must not burn
+    # ElevenLabs tokens. Production off → skip ElevenLabs AND Edge
+    # entirely and fall through to the local chain (Lekha → Kokoro →
+    # macOS say). Production on → configured cloud chain as before.
+    production = bool(getattr(settings, "donna_production_mode", False))
+    if not production:
+        logger.debug("Testing/local mode (DONNA_PRODUCTION_MODE=false): "
+                     "ElevenLabs disabled, zero tokens — local TTS chain")
+    elif engine == "elevenlabs":
         # ElevenLabs only — Donna's primary voice. Never loads a local model.
         try:
             wav = await generate_elevenlabs_speech(text, lang=("hi" if lang.startswith("hi") else "en"))
@@ -479,7 +490,7 @@ async def _generate_speech_uncached(
         except Exception as e:
             logger.error("ElevenLabs TTS failed (no local fallback in elevenlabs mode): {}", e)
             return _silence_wav(0.5)
-    if engine == "cloud":
+    elif engine == "cloud":
         # Cloud-only chain: ElevenLabs (if configured) → Edge Neural.
         # NEVER loads Kokoro/Lekha; failures degrade within the cloud.
         if elevenlabs_configured():
@@ -513,7 +524,7 @@ async def _generate_speech_uncached(
                 except Exception as le:
                     logger.error("Lekha last-resort fallback failed: {}", le)
             return _silence_wav(0.5)
-    if engine in ("auto", "edge") and not edge_is_blocked():
+    if production and engine in ("auto", "edge") and not edge_is_blocked():
         try:
             wav = await generate_edge_speech(text, lang=("hi" if lang.startswith("hi") else "en"))
             if not _wav_is_silence(wav):

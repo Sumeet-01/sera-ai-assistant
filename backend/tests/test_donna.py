@@ -393,6 +393,7 @@ def _edge_down(monkeypatch, v):
     monkeypatch.setattr(v, "edge_is_blocked", lambda: False)
     monkeypatch.setattr(v, "block_edge", lambda seconds=60: None)
     monkeypatch.setattr(v.settings, "tts_engine", "auto", raising=False)
+    monkeypatch.setattr(v.settings, "donna_production_mode", True, raising=False)
 
 
 def test_hindi_tts_prefers_macos_lekha_and_caches(monkeypatch):
@@ -451,6 +452,7 @@ def test_edge_neural_preferred_for_hindi(monkeypatch):
     monkeypatch.setattr(v, "generate_edge_speech", fake_edge)
     monkeypatch.setattr(v, "edge_is_blocked", lambda: False)
     monkeypatch.setattr(v.settings, "tts_engine", "auto", raising=False)
+    monkeypatch.setattr(v.settings, "donna_production_mode", True, raising=False)
     monkeypatch.setattr(v, "_macos_say_fallback",
                         lambda text, lang="en-us": (_ for _ in ()).throw(AssertionError("Lekha must not run")))
     v._phrase_cache.clear()
@@ -474,6 +476,7 @@ def test_edge_failure_blocks_circuit_and_falls_back(monkeypatch):
     monkeypatch.setattr(v, "edge_is_blocked", lambda: False)
     monkeypatch.setattr(v, "block_edge", lambda seconds=60: blocked.append(seconds))
     monkeypatch.setattr(v.settings, "tts_engine", "auto", raising=False)
+    monkeypatch.setattr(v.settings, "donna_production_mode", True, raising=False)
     monkeypatch.setattr(v, "_macos_say_fallback", lambda text, lang="en-us": fake)
     monkeypatch.setattr(v.platform, "system", lambda: "Darwin")
     v._phrase_cache.clear()

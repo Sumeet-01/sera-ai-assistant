@@ -10,7 +10,8 @@ WAV, so output is transcoded with ffmpeg (a converter, not a model).
 Configuration (server-side only, never browser):
   ELEVENLABS_API_KEY   — loaded by pydantic-settings from .env (onboarding
                          also stores it in the macOS Keychain)
-  ELEVENLABS_VOICE_ID  — default Sarah EXAVITQu4vr4xnSDxMaL (premade)
+  ELEVENLABS_VOICE_ID  — owner's production voice EaBs7G1VibMrNAuz2Na7
+                         (only reached when DONNA_PRODUCTION_MODE=true)
   ELEVENLABS_MODEL_ID  — default eleven_v4_turbo (~100ms, realtime agents)
 """
 
@@ -61,7 +62,7 @@ def _synth_sync(text: str, lang: str) -> bytes:
     from elevenlabs import VoiceSettings
 
     client = _get_client()
-    voice_id = getattr(settings, "elevenlabs_voice_id", "") or "EXAVITQu4vr4xnSDxMaL"
+    voice_id = getattr(settings, "elevenlabs_voice_id", "") or "EaBs7G1VibMrNAuz2Na7"
     model_id = getattr(settings, "elevenlabs_model_id", "") or "eleven_v4_turbo"
     kwargs: dict = {
         "text": text,

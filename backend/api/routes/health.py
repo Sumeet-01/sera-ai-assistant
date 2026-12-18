@@ -20,6 +20,7 @@ async def health_check():
         "version": settings.app_version,
         "mode": "local-first",
         "execution_mode": settings.execution_mode,
+        "production_mode": bool(getattr(settings, "donna_production_mode", False)),
         "services": {},
     }
 
