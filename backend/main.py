@@ -241,25 +241,71 @@ async def websocket_endpoint(ws: WebSocket, user_id: str,
             })
     except Exception as _e:
         logger.debug("Proactive check skipped: {}", _e)
+
+    # Receiver pump (§10): a concurrent reader feeds _recv_q so an
+    # "interrupt" arriving MID-STREAM can cancel server generation —
+    # previously the sequential loop couldn't see it until the turn
+    # finished (client-side stop + response_id drop were the only
+    # protections). Non-interrupt messages arriving mid-stream are
+    # stashed and processed by the main loop right after.
+    _recv_q: asyncio.Queue = asyncio.Queue()
+    _pending_msgs: list = []
+    _interrupt_msgs: list = []
+
+    async def _pump():
+        try:
+            while True:
+                _d = await ws.receive_json()
+                await _recv_q.put(_d)
+        except Exception:
+            await _recv_q.put(None)
+
+    _pump_task = asyncio.create_task(_pump())
+
+    async def _record_interrupt(_data):
+        try:
+            from backend.memory.working import get_session_context, set_session_context
+            _sid = _data.get("session_id") or ""
+            if _sid:
+                _ctx = await get_session_context(user_id, _sid) or {}
+                _ctx["interrupted_response"] = str(_data.get("played_text", ""))[:300]
+                _ctx["interrupted_at"] = __import__("time").time()
+                await set_session_context(user_id, _sid, _ctx)
+        except Exception as _e:
+            logger.debug("Interrupt context skipped: {}", _e)
+
+    def _drain_incoming() -> bool:
+        found = False
+        while True:
+            try:
+                _m = _recv_q.get_nowait()
+            except asyncio.QueueEmpty:
+                break
+            if _m is None:
+                _pending_msgs.append(None)
+                break
+            if isinstance(_m, dict) and _m.get("type") == "interrupt":
+                found = True
+                _interrupt_msgs.append(_m)
+            else:
+                _pending_msgs.append(_m)
+        return found
+
     try:
         while True:
-            data = await ws.receive_json()
+            if _pending_msgs:
+                data = _pending_msgs.pop(0)
+            else:
+                data = await _recv_q.get()
+            if data is None:
+                break
 
             if data.get("type") == "interrupt":
-                # Barge-in notice: record what was actually played so
-                # follow-up turns don't assume unplayed text was heard
-                # (spec §10). Audible stopping is client-side (instant);
-                # the server generation is discarded via response_id.
-                try:
-                    from backend.memory.working import get_session_context, set_session_context
-                    _sid = data.get("session_id") or ""
-                    if _sid:
-                        _ctx = await get_session_context(user_id, _sid) or {}
-                        _ctx["interrupted_response"] = str(data.get("played_text", ""))[:300]
-                        _ctx["interrupted_at"] = __import__("time").time()
-                        await set_session_context(user_id, _sid, _ctx)
-                except Exception as _e:
-                    logger.debug("Interrupt context skipped: {}", _e)
+                # Barge-in between turns: record what was actually
+                # played so follow-ups don't assume unplayed text was
+                # heard (§10). Mid-stream interrupts are handled by
+                # _drain_incoming() cancelling generation below.
+                await _record_interrupt(data)
                 continue
 
             if data.get("type") == "chat":
@@ -333,6 +379,18 @@ async def websocket_endpoint(ws: WebSocket, user_id: str,
                             full_response = ""
                             _pending = ""
                             async for token in stream_response(state):
+                                # Server-side barge-in cancellation (§10):
+                                # an interrupt queued mid-stream stops
+                                # generation now; the partial reply is
+                                # persisted flagged interrupted, and the
+                                # client drops its remaining tokens by id.
+                                if _drain_incoming():
+                                    for _im in _interrupt_msgs:
+                                        await _record_interrupt(_im)
+                                    _interrupt_msgs.clear()
+                                    state.metadata["interrupted"] = True
+                                    logger.info("Generation cancelled by interrupt (user {})", user_id[:8])
+                                    break
                                 _pending += token
                                 while len(_pending) > 24:
                                     _cut = _pending.rfind(" ", 0, len(_pending) - 24)
@@ -369,6 +427,7 @@ async def websocket_endpoint(ws: WebSocket, user_id: str,
                             "identity_role": state.identity.role,
                             "address_form": state.identity.address_form,
                             "language_mode": state.language_mode,
+                            "interrupted": bool(state.metadata.get("interrupted")),
                         }
                         if state.pending_approval:
                             _resp_metadata["approval_required"] = state.pending_approval
@@ -581,4 +640,8 @@ async def websocket_endpoint(ws: WebSocket, user_id: str,
         ws_manager.disconnect(user_id)
     except Exception as e:
         logger.error("WS error: {}", e)
+        ws_manager.disconnect(user_id)
+    finally:
+        _pump_task.cancel()
+        await asyncio.gather(_pump_task, return_exceptions=True)
         ws_manager.disconnect(user_id)

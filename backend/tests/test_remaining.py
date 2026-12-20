@@ -11,6 +11,39 @@ import pytest
 from backend.identity.store import DEV_USER_ID
 
 
+@pytest.fixture(autouse=True)
+def _reset_loop_singletons():
+    # Pre-clean loop-bound singletons left by earlier files' TestClients.
+    import backend.core.ollama_client as oc
+    oc._ollama_client = None
+    try:
+        import backend.core.postgres as pg
+        pg._pool = None
+        pg._db_instance = None
+    except Exception:
+        pass
+    try:
+        import backend.core.redis_client as rc
+        rc._redis_client = None
+    except Exception:
+        pass
+    yield
+    client = oc._ollama_client
+    oc._ollama_client = None
+    if client is not None:
+        import asyncio
+
+        async def _close():
+            try:
+                await client.close()
+            except Exception:
+                pass
+        try:
+            asyncio.run(_close())
+        except Exception:
+            pass
+
+
 def _state(message):
     from backend.agents.donna_agent import DonnaState
     return DonnaState(user_id=DEV_USER_ID, session_id=str(uuid.uuid4()), message=message)
@@ -132,6 +165,40 @@ def test_retrieval_precision_on_hinglish_queries():
         if any(expected_frag.lower() in r["content"].lower() for r in top2):
             hits += 1
     assert hits >= 3, f"recall@2 too low: {hits}/4"
+
+
+# ── memory export (§49) + WS interrupt pump (§10) ────────────────────────────
+
+def test_memory_export_endpoint_shape():
+    from fastapi.testclient import TestClient
+    from backend.main import app
+    with TestClient(app, raise_server_exceptions=False) as client:
+        r = client.get("/api/v1/memory/export")
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert "facts" in body and "feedback" in body
+        assert body["counts"]["facts"] == len(body["facts"])
+
+
+def test_ws_interrupt_then_chat_still_works():
+    from fastapi.testclient import TestClient
+    from backend.main import app
+    with TestClient(app, raise_server_exceptions=False) as client:
+        with client.websocket_connect(f"/ws/{DEV_USER_ID}") as ws:
+            ws.send_json({"type": "interrupt", "session_id": str(uuid.uuid4()),
+                          "played_text": "partial reply"})
+            ws.send_json({"type": "chat", "text": "Hey Donna",
+                          "session_id": str(uuid.uuid4()),
+                          "persona": "donna", "language": "hinglish",
+                          "response_id": str(uuid.uuid4())})
+            seen_done = None
+            for _ in range(20):
+                msg = ws.receive_json()
+                if msg.get("event") == "response_done":
+                    seen_done = msg
+                    break
+            assert seen_done is not None
+            assert "Sumeet" in seen_done["data"]
 
 
 # ── fine-tune dataset curation (§33) ──────────────────────────────────────────

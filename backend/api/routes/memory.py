@@ -139,6 +139,38 @@ async def delete_fact(
         raise HTTPException(status_code=500, detail=f"Failed to delete fact: {e}")
 
 
+@router.get("/export")
+async def export_memories(user: dict = Depends(get_current_user)):
+    """Portable JSON export of the authenticated user's memories (§49).
+
+    Facts (all statuses, for audit) + feedback rows. Scoped to the
+    authenticated user exactly like /facts — never cross-user.
+    """
+    from datetime import datetime, timezone
+    db = await get_db()
+    uid = parse_uuid(user["id"])
+    facts, feedback = [], []
+    try:
+        facts = await db.fetch(
+            "SELECT * FROM memory_facts WHERE user_id = $1 ORDER BY created_at ASC LIMIT 10000", uid)
+    except Exception as e:
+        logger.debug("export facts failed: {}", e)
+    try:
+        feedback = await db.fetch(
+            "SELECT * FROM memory_feedback WHERE user_id = $1 ORDER BY created_at ASC LIMIT 10000", uid)
+    except Exception:
+        feedback = []  # pre-002 schema
+    return {
+        "exported_at": datetime.now(timezone.utc).isoformat(),
+        "user_id": str(uid),
+        "facts": [{k: (str(v) if k in ("id", "user_id", "source_message_id") else v)
+                   for k, v in dict(r).items()} for r in facts],
+        "feedback": [{k: (str(v) if k in ("id", "user_id") else v)
+                      for k, v in dict(r).items()} for r in feedback],
+        "counts": {"facts": len(facts), "feedback": len(feedback)},
+    }
+
+
 @router.post("/search")
 async def search_memory(
     search: MemorySearch,

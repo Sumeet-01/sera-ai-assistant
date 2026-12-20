@@ -74,6 +74,9 @@ Added this pass:
   Caveat: round-trip STT romanizes Hindi-accented borrowings
   ("detaabes/ptimaaiz"), so exact-word scores understate human
   intelligibility for those words.
+  Local-chain measurement (`scripts/eval_local_tts.py`, zero tokens):
+  Lekha-segmented 26/36 (Hindi 14/14) > Kokoro-segmented 23/36 >
+  Kokoro-legacy-transliteration 16/36 — hence Lekha-first locally.
 
 Deliberately **not** adopted (honest blockers, not oversights):
 
